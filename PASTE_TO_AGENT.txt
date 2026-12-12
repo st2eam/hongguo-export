@@ -1,0 +1,21 @@
+这是一个红果短剧下载 / 解密 / 合并 skill。请按下面执行：
+
+1. 先读本目录的 SKILL.md。
+2. 检查环境：
+   python3 scripts/hg_skill.py setup
+3. 先向用户要链接，可以照抄：
+   把红果 App 里这部剧的分享链接发我，形如：
+   https://novelquickapp.com/s/XXXX/
+   （红果 App：打开剧集 → 分享 → 复制链接。整段分享文案直接粘贴也行。）
+   也可以给剧集 ID 或精确剧名。
+   收到后运行：
+   python3 scripts/hg_skill.py new "<链接或整段分享文案>"
+   需要清晰度就加 --quality 720p / 1080p；需要最大兼容就加 --h264。
+4. 用户已有「短剧播放器 / hgplayer」缓存时：
+   python3 scripts/hg_skill.py cache <剧集ID>
+5. 交付前必须让 verify 返回 0：
+   python3 scripts/hg_skill.py verify "<成片.mp4>"
+   时间允许就加 --full。
+6. 回复用户：成片绝对路径、集数、时长、大小、四项体检结果。
+
+不要删除用户的原始分集、侧车 json；不要把密钥写进回复。

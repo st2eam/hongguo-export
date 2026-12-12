@@ -1,0 +1,42 @@
+# Local media, sidecars and work directories
+/episodes/
+/clear_*/
+/.hev1-*/
+/.season-*/
+/.timebase-*/
+/.build-*/
+.hongguo-cache/
+*.mp4
+*.mp4.json
+*.m4a
+*.mkv
+*.ts
+*.m3u8
+*.key
+*.ffmetadata.txt
+*.part
+*.log
+.env
+.env.*
+
+# Python and packaging
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+/build/
+/dist/
+/release/
+*.zip
+*.spec
+
+# Local workspace and research
+/.impeccable/
+/.codex/
+/.agents/
+/.idea/
+/.vscode/
+/gui-preview*.png
+/红果短剧开源项目调研-*
+Thumbs.db
+.DS_Store
