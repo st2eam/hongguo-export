@@ -29,7 +29,7 @@ else:
     import hg_integrity as integrity
 
 SkillError = integrity.SkillError
-VERSION = "2.2.0"
+VERSION = "1.0.0"
 CHAPTER_TIMESCALE = 1000
 OHG_VERSION = "v0.4.1"
 SKILL_DIR = Path(__file__).resolve().parent.parent

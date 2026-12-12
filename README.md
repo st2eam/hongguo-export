@@ -6,9 +6,13 @@
 
 命令行支持 Windows、macOS 和 Linux，需要 Python 3.9+、FFmpeg 和 FFprobe，也可整理本地 hgplayer 缓存。`bin/` 附带 [openhongguo CLI v0.4.1](https://github.com/beilunyang/openhongguo/tree/v0.4.1)，其[许可证](bin/openhongguo-LICENSE.txt)随附。
 
-## 2.2.0 Windows 排行榜
+## Windows 便携版 v1.0.0
 
-[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v2.2.0/hongguo-export-2.2.0-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v2.2.0/hongguo-export-2.2.0-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-2.2.0.md)
+[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.0/hongguo-export-1.0.0-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v1.0.0/hongguo-export-1.0.0-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-1.0.0.md)
+
+从 v1.0.0 开始使用新的版本编号。此版本保留此前 v2.2.0 的排行榜、导出功能和分集缓存格式。请以 GitHub [最新发布](https://github.com/st2eam/hongguo-export/releases/latest)为准。
+
+### 排行榜
 
 ![排行榜界面](预览/21-rank.png)
 
@@ -21,20 +25,20 @@
 
 [浅色榜单](预览/21-rank.png) · [深色榜单](预览/22-rank-dark.png) · [窄窗口](预览/23-rank-narrow.png) · [选集确认](预览/24-rank-task.png)
 
-## 2.1.0 起的完整性检查
+## 分集与成片完整性检查
 
-**从 2.1.0 以前的版本升级会重新下载。** 旧版分集缺少平台分集 ID，程序保留原文件。桌面版在保存目录、命令行在分集根目录下使用独立的 `.hongguo-cache/v2/<剧集ID>-<画质>/`。请预留新缓存和合并临时文件的空间。要直接使用已有明文文件，可显式运行本地 `merge`，不会联网。
+**缺少平台分集 ID 的旧缓存会保留，使用时重新下载。**桌面版在保存目录、命令行在分集根目录下使用独立的 `.hongguo-cache/v2/<剧集ID>-<画质>/`。请预留新缓存和合并临时文件的空间。要直接使用已有明文文件，可显式运行本地 `merge`，不会联网。
 
 - 在线下载会核对剧集与分集 ID、集号和来源清单。只合并本次选中的分集，按集号从小到大排列。首次下载和复用都检查文件大小、SHA-256、完整音视频流指纹和时长。
 - 不同集号的文件完全相同，或两条音视频流都相同，会重试涉及的分集。该检查可以识别仅容器元数据变化的副本，不判断相似画面、局部重复或重新编码后的内容。
 - 实际时长偏差超过 2 秒和来源时长 2% 中的较大值时重试。没有可信参考时长且不足 15 秒时只提醒。每集的网络和内容异常共用两次额外重试，无法确认的分集不会进入成片。
 - 在目标卷暂存并完成整片解码、时间戳、音视频时长差、章节编号与边界检查，成功后才发布。命令行与桌面版都拒绝覆盖同名文件。使用 `--no-chapters` 时不写章节。
 
-[2.1.0 验收记录](VALIDATION-2.1.0.md)
+[历史分集校验记录](VALIDATION-2.1.0.md)
 
-## Windows 便携版
+## Windows 安装与多任务下载
 
-[便携版 2.2.0 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v2.2.0/hongguo-export-2.2.0-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
+[便携版 1.0.0 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.0/hongguo-export-1.0.0-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
 
 下载时点侧栏的 **新建任务** 或按 **Ctrl+N**，即可继续解析其他链接。左侧按状态分组，右侧显示所选任务的表单、进度、日志和结果。按 **Ctrl+B** 切换侧栏，按 **Ctrl+Tab** 切换任务，按 **Ctrl+W** 关闭当前任务。点击开始下载后，任务按提交顺序自动执行。切换任务或最小化窗口不会中断下载。关闭整个程序会提示取消所有未完成的任务，队列不会跨重启恢复。
 
@@ -69,11 +73,11 @@ py -3 -m venv .venv
 
 ## 界面与验证
 
-[设计与动效规范](DESIGN.md) · [产品约束](PRODUCT.md) · [2.0.0 验收记录](VALIDATION.md) · [全部界面预览](预览/contact.png)
+[设计与动效规范](DESIGN.md) · [产品约束](PRODUCT.md) · [历史界面验收记录](VALIDATION.md) · [全部界面预览](预览/contact.png)
 
-侧栏底部选择跟随系统、深色或浅色。动画遵循系统减少动态效果设置。分集下载进度达到 100% 后仍需合并和体检，应用收到发布成功事件才显示成片操作。旧版便携包保留在 release 目录。2.2.0 沿用 2.1.0 的分集缓存，退出后不保留排队状态。
+侧栏底部选择跟随系统、深色或浅色。动画遵循系统减少动态效果设置。分集下载进度达到 100% 后仍需合并和体检，应用收到发布成功事件才显示成片操作。退出后保留已确认的分集缓存，排队状态不保留。
 
-## 速度测试（1.1.0 引擎基线）
+## 速度测试（历史引擎基线）
 
 在项目根目录运行 `python scripts/benchmark_download.py <剧集ID> --episodes 1-18 --rounds 2`。每轮都会联网下载两次指定分集，消耗相应流量。脚本交替运行旧版和新版桌面下载流程，每次使用独立临时目录，核对文件大小和 SHA-256 后清理。统计范围从开始下载到分集校验和缓存写入完成，不含分享链接解析、合并和整片解码。
 
@@ -82,7 +86,7 @@ py -3 -m venv .venv
 | 前 18 集，两轮中位数 | 4.33 MB/s | 10.47 MB/s | 2.42× |
 | 前 36 集，一轮 | 5.24 MB/s | 12.72 MB/s | 2.43× |
 
-测试使用剧集 `7706131163806436377` 的最高可用画质。MB/s 按十进制计，界面使用 MiB/s。结果取决于片源、网络和设备，不能据此确定宽带上限。2.1.0 的命令行 `new` 与桌面版共用分批下载逻辑。`--jobs` 为并发上限，默认 12，最多 3 批、每批最多 6 集。
+测试使用剧集 `7706131163806436377` 的最高可用画质。MB/s 按十进制计，界面使用 MiB/s。结果取决于片源、网络和设备，不能据此确定宽带上限。命令行 `new` 与桌面版共用分批下载逻辑。`--jobs` 为并发上限，默认 12，最多 3 批、每批最多 6 集。
 
 ## 安装到其它电脑（命令行）
 
