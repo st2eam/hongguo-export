@@ -33,7 +33,10 @@ HOSTS = frozenset({"novelquickapp.com", "www.novelquickapp.com"})
 URL_PATTERN = re.compile(r'https?://[^\s<>"\'\[\]()（）【】《》，。；;]+', re.I)
 DIGITS = re.compile(r"\d{10,24}", re.ASCII)
 BATCH_SIZE = 6
-MAX_BATCHES = 3
+# ohg child processes share one anonymous-device profile. Concurrent playback
+# batches race that profile and can receive empty playback models from Hongguo.
+# Keep one transfer process while retaining up to six episode requests inside it.
+MAX_BATCHES = 1
 MAX_RETRIES = 2
 
 

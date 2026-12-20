@@ -6,9 +6,9 @@
 
 命令行支持 Windows、macOS 和 Linux，需要 Python 3.9+、FFmpeg 和 FFprobe，也可整理本地 hgplayer 缓存。`bin/` 附带 [openhongguo CLI v0.4.1](https://github.com/beilunyang/openhongguo/tree/v0.4.1)，其[许可证](bin/openhongguo-LICENSE.txt)随附。
 
-## Windows 便携版 v1.0.1
+## Windows 便携版 v1.0.2
 
-[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.1/hongguo-export-1.0.1-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v1.0.1/hongguo-export-1.0.1-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-1.0.1.md)
+[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.2/hongguo-export-1.0.2-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v1.0.2/hongguo-export-1.0.2-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-1.0.2.md)
 
 从 v1.0.0 开始使用新的版本编号。此版本保留此前 v2.2.0 的排行榜、导出功能和分集缓存格式。请以 GitHub [最新发布](https://github.com/st2eam/hongguo-export/releases/latest)为准。
 
@@ -38,11 +38,11 @@
 
 ## Windows 安装与多任务下载
 
-[便携版 1.0.1 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.1/hongguo-export-1.0.1-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
+[便携版 1.0.2 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.2/hongguo-export-1.0.2-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
 
 下载时点侧栏的 **新建任务** 或按 **Ctrl+N**，即可继续解析其他链接。左侧按状态分组，右侧显示所选任务的表单、进度、日志和结果。按 **Ctrl+B** 切换侧栏，按 **Ctrl+Tab** 切换任务，按 **Ctrl+W** 关闭当前任务。点击开始下载后，任务按提交顺序自动执行。切换任务或最小化窗口不会中断下载。关闭整个程序会提示取消所有未完成的任务，队列不会跨重启恢复。
 
-桌面版最多同时下载 3 批，每批最多 6 集。下载下一批时，最多 4 个校验线程检查已到达的文件。临时网络错误会降低并发，缺失分集最多再试 2 次。上一部剧开始合并时，下一项可以开始下载，同时最多运行两个导出任务。同剧同画质会等待前一项完全结束。暂停会保留下载位置，排队任务等待当前下载继续或取消，其他链接仍可解析。
+桌面版每批最多下载 6 集，同一任务按批次顺序传输。下载期间最多 4 个校验线程检查已到达的文件。临时网络错误会降低并发，缺失分集最多再试 2 次。上一部剧开始合并时，下一项可以开始下载，同时最多运行两个导出任务。同剧同画质会等待前一项完全结束。暂停会保留下载位置，排队任务等待当前下载继续或取消，其他链接仍可解析。
 
 ## Windows 图形界面（从源码运行）
 
@@ -86,7 +86,7 @@ py -3 -m venv .venv
 | 前 18 集，两轮中位数 | 4.33 MB/s | 10.47 MB/s | 2.42× |
 | 前 36 集，一轮 | 5.24 MB/s | 12.72 MB/s | 2.43× |
 
-测试使用剧集 `7706131163806436377` 的最高可用画质。MB/s 按十进制计，界面使用 MiB/s。结果取决于片源、网络和设备，不能据此确定宽带上限。命令行 `new` 与桌面版共用分批下载逻辑。`--jobs` 为并发上限，默认 12，最多 3 批、每批最多 6 集。
+测试使用剧集 `7706131163806436377` 的最高可用画质。MB/s 按十进制计，界面使用 MiB/s。结果取决于片源、网络和设备，不能据此确定宽带上限。命令行 `new` 与桌面版共用分批下载逻辑。`--jobs` 为每批内部的并发上限，默认 12，每批最多 6 集，批次按顺序传输。
 
 ## 安装到其它电脑（命令行）
 
