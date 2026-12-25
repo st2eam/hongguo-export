@@ -51,10 +51,41 @@ class SeriesTests(unittest.TestCase):
         rows[0].pop("episode_count")
         rows[1]["episode_count"] = 1
         rows.extend([rows[-1], {"series_id": "x", "title": "坏数据", "episode_count": 10}])
-        run = Mock(side_effect=[response(info), response(dict(id=data["album"], seasons=rows))])
+        extra = dict(id=rows[2]["series_id"], episode_count=7, related_album_id=data["album"])
+        run = Mock(side_effect=[response(info), response(dict(id=data["album"], seasons=rows)), response(extra)])
         result = download.resolve_id(SID, "ohg", run=run, details=True)
+        data["current"]["directory_count"] = 1
         self.assertEqual(result, data)
-        self.assertEqual([c.args[0][1] for c in run.call_args_list], ["info", "seasons"])
+        self.assertEqual([c.args[0][1] for c in run.call_args_list], ["info", "seasons", "info"])
+        self.assertEqual(run.call_args.args[0], ["ohg", "info", extra["id"], "--json"])
+
+    def test_season_counts_match_by_id_not_position(self):
+        ids = [str(int(SID) + i) for i in range(5)]
+        rows = [dict(series_id=sid, index=i, title=f"第{i}季", episode_count=count)
+                for i, (sid, count) in enumerate(zip(ids, [786, 250, 311, 398, 0]), 1)]
+        album = "7706131163806436390"
+        run = Mock(side_effect=[response(dict(id=album, seasons=rows)),
+                                response([dict(id=ids[i], related_album_id=album, episode_count=count)
+                                          for i, count in [(2, 310), (0, 784), (1, 250)]])])
+        current = dict(id=ids[3], title="第4季", count=398)
+        page = rank.details("ohg", run, current, dict(related_album_id=album))
+        self.assertEqual([s["count"] for s in page["seasons"]], [784, 250, 310, 398, 0])
+        self.assertEqual(run.call_args.args[0], ["ohg", "info", *ids[:3], "--json"])
+        with tempfile.TemporaryDirectory() as root:
+            plan = download.plan_seasons(page["seasons"][:3:2], "best", root, set())
+        self.assertEqual([(s["directory_count"], s["count"]) for s in plan], [(786, 784), (311, 310)])
+
+    def test_partial_lookup_does_not_reassign_another_seasons_count(self):
+        current = season_page()["current"]
+        aid = season_page()["album"]
+        rows = [dict(series_id=s["id"], title=s["title"], episode_count=s["count"], index=s["index"])
+                for s in season_page()["seasons"]]
+        for bad in [TimeoutError(), response(dict(id=SID, episode_count=111)),
+                    response(dict(id=rows[0]["series_id"], episode_count=111, related_album_id="other"))]:
+            run = Mock(side_effect=[response(dict(id=aid, seasons=rows)), bad])
+            page = rank.details("ohg", run, current, dict(related_album_id=aid))
+            self.assertTrue(page["warning"])
+            self.assertEqual([s["count"] for s in page["seasons"]], [7, 9, 0])
 
     def test_unknown_album_isolated_from_verified_season(self):
         data = season_page()

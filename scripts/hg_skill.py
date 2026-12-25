@@ -29,7 +29,7 @@ else:
     import hg_integrity as integrity
 
 SkillError = integrity.SkillError
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 CHAPTER_TIMESCALE = 1000
 OHG_VERSION = "v0.4.1"
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -605,8 +605,9 @@ def cmd_new(args) -> int:
             log(download._safe_message(event["message"]))
 
     with download._workspace_lock(workspace / ".lock"):
-        inputs = download._prepare(workspace, series, numbers, args.quality, emit,
-                                   download._Control([]), ohg_path(), ffprobe(), args.jobs)
+        inputs, numbers = download._prepare(workspace, series, numbers, args.quality, emit,
+                                            download._Control([]), ohg_path(), ffprobe(), args.jobs,
+                                            full=not (args.episodes or "").strip())
         merge_plain(dict(zip(numbers, inputs)), out, args, inspected=True)
     return 0
 

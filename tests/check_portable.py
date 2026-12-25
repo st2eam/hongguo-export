@@ -63,7 +63,7 @@ def check(app: Path, count: int = 13):
     print("Verified packaged series details, season order and unavailable entry")
     numbers = list(range(1, count + 1))
     rows = [{"number": n, "id": f"sample{n}", "series_id": sid, "duration_seconds": 1} for n in numbers]
-    (tools / "episodes.json").write_text(json.dumps({"items": rows}), encoding="ascii")
+    (tools / "episodes.json").write_text(json.dumps({"items": rows, "has_more": False}), encoding="ascii")
     for n in numbers:
         rate = 44100 if n % 2 else 48000
         subprocess.run([tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
@@ -72,11 +72,15 @@ def check(app: Path, count: int = 13):
                         "-c:a", "aac", tools / f"{n}.mp4"], check=True)
     dst = app / "output"
     dst.mkdir()
-    request = dict(operation="download", directory=str(dst), series=series, episodes=numbers, quality="best")
+    # Reproduce a stale series directory, including its two non-existent tail episodes.
+    request = dict(operation="download", directory=str(dst), series=dict(series, count=count + 2),
+                   episodes=list(range(1, count + 3)), full_series=True, quality="best")
     for expected in ([*range(0, count, 6), count], [count]):
         result = subprocess.run([worker, "--worker"], cwd=app, input=json.dumps(request) + "\n",
                                 capture_output=True, encoding="utf-8", timeout=480)
         events = [json.loads(line) for line in result.stdout.splitlines()]
+        if [e["count"] for e in events if e["type"] == "catalog"] != [count]:
+            raise RuntimeError("Stale full-season total was not corrected")
         done = [e["done"] for e in events if e["type"] == "progress"]
         if result.returncode or not events or events[-1]["type"] != "publish" or done != expected:
             raise RuntimeError((events, result.stderr))

@@ -145,6 +145,29 @@ def season(row):
     return {"id": sid, "title": title, "count": _positive(row.get("count")), "index": _positive(row.get("index"))}
 
 
+def _season_counts(ohg, run, ids, album):
+    """Fetch the same per-series totals used by single-season downloads."""
+    if not ids:
+        return {}
+    try:
+        result = run([ohg, "info", *ids, "--json"], timeout=45)
+        if result.returncode:
+            return {}
+        data = json.loads(result.stdout)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return {}
+    counts = {}
+    for info in data if isinstance(data, list) else [data]:
+        if not isinstance(info, dict) or info.get("id") not in ids:
+            continue
+        sid = info["id"]
+        if sid in counts or info.get("related_album_id") not in (None, "", album):
+            counts[sid] = 0
+        else:
+            counts[sid] = _positive(info.get("episode_count"))
+    return counts
+
+
 def details(ohg, run, series, payload):
     current = season({**series, "index": payload.get("season_index")})
     if not current or not current["count"]:
@@ -174,7 +197,18 @@ def details(ohg, run, series, payload):
             raise ValueError
         # The verified info response takes priority over a stale album entry.
         current["index"] = current["index"] or rows[current["id"]]["index"]
+        if rows[current["id"]]["count"] != current["count"]:
+            current["directory_count"] = rows[current["id"]]["count"]
         rows[current["id"]] = current
+        ids = [sid for sid, row in rows.items() if sid != current["id"] and row["count"]]
+        counts = _season_counts(ohg, run, ids, aid)
+        if any(not counts.get(sid) for sid in ids):
+            page["warning"] = "部分季的详情暂时不可用，显示目录集数，下载前会再次核对。"
+        for sid, count in counts.items():
+            row = rows[sid]
+            if count and row["count"] != count:
+                row["directory_count"] = row["count"]
+                row["count"] = count
         page.update(album=aid, seasons=sorted(rows.values(), key=lambda row: row["index"] or 10001))
     except (KeyError, ValueError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired):
         page["warning"] = "系列目录暂时不可用，仍可下载本季。"

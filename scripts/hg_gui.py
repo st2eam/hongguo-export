@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import math
 import re
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -564,9 +565,10 @@ class MainWindow(QMainWindow):
         self._logs.setReadOnly(True)
         self._logs.setTabChangesFocus(True)
         self._logs.setWordWrapMode(QTextOption.WrapMode.WrapAnywhere)
-        self._logs.setMaximumBlockCount(350)
+        # Keep the initial catalogue diagnostics through long seasons and retries.
+        self._logs.setMaximumBlockCount(5000)
         self._logs.setAccessibleName("任务日志")
-        self._logs.setFixedHeight(self.fontMetrics().lineSpacing() * 6 + 20)
+        self._logs.setFixedHeight(self.fontMetrics().lineSpacing() * 9 + 20)
         log_content_layout.addWidget(self._logs)
         self._copy_logs = widgets.Button("复制日志", icon="copy", small=True)
         self._copy_logs.clicked.connect(self._copy_log_text)
@@ -851,6 +853,9 @@ class MainWindow(QMainWindow):
         self._control_pending = False
         self._retry_in_settings = False
         self._reset_logs()
+        if operation == "download":
+            scope = self._episodes.text().strip() or "整季"
+            self._append_log(f"【提交】《{self._series['title']}》 · {self._quality.currentText()} · {scope}")
         self._set_phase(phase)
         self._render()
         if (focused in (self._start, self._retry, self._resolve, self._paste)
@@ -949,6 +954,11 @@ class MainWindow(QMainWindow):
                     self._pause.setFocus()
                 elif focused in (self._pause, self._phase_label) and phase in ("merging", "verifying"):
                     self._cancel.setFocus()
+        elif kind == "catalog" and self._operation == "download":
+            self._series["count"] = event["count"]
+            self._series.pop("directory_count", None)
+            self._append_log(message)
+            self._render()
         elif kind == "progress" and self._operation == "download":
             self._progress = event
             if self._phase in PROGRESS_PHASES:
@@ -1133,8 +1143,9 @@ class MainWindow(QMainWindow):
             self._metric_values[key].setText(value)
 
     def _append_log(self, text):
+        text = sanitize_message(text)
         if text:
-            self._logs.appendPlainText(text)
+            self._logs.appendPlainText(f"[{time.strftime('%H:%M:%S')}] {text}")
             self._log_section.show()
             self._copy_logs.change("复制日志","copy")
 

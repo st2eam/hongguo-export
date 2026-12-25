@@ -144,6 +144,21 @@ class WindowTests(unittest.TestCase):
         self.settle()
         self.assertEqual(self.window._percentage.text(), "41%")
 
+    def test_catalogue_correction_updates_retry_count_and_redacts_timed_log(self):
+        self.start_download()
+        self.service.send({"type": "catalog", "count": 201,
+                           "message": "【校正】调整为 201 集 https://example.org/private token=hiddenvalue"})
+        self.service.finish("failed", "请重试")
+        self.settle()
+        self.assertEqual(self.window._series["count"], 201)
+        self.assertIn("201 集", self.window._series_count.text())
+        log = self.window._logs.toPlainText()
+        self.assertRegex(log, r"\[\d\d:\d\d:\d\d\] 【校正】调整为 201 集")
+        self.assertNotIn("private", log)
+        self.assertNotIn("hiddenvalue", log)
+        self.click(self.window._retry)
+        self.assertEqual(self.service.calls[-1][1]["count"], 201)
+
     def test_application_icon_loads_in_windows_sizes(self):
         icon = self.window.windowIcon()
         self.assertFalse(icon.isNull())

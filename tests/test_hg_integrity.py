@@ -51,6 +51,44 @@ class StreamHashTests(unittest.TestCase):
 
 
 class CatalogueTests(unittest.TestCase):
+    def test_stale_season_total_requires_matching_info_and_complete_catalogue(self):
+        for old, actual in ((786, 784), (311, 310), (4, 5)):
+            with self.subTest(old=old, actual=actual):
+                series = dict(SERIES, count=old)
+                body = dict(has_more=False, items=[dict(number=i, id=f"v{i}", series_id=SID)
+                                                  for i in range(1, actual + 1)])
+                info = dict(id=SID, title="样本", episode_count=actual)
+                responses = [subprocess.CompletedProcess([], 0, json.dumps(payload), "") for payload in (body, info)]
+                with patch.object(download, "_run", side_effect=responses):
+                    rows = download._catalog("ohg", series, "best", full=True)
+                self.assertEqual(sorted(rows), list(range(1, actual + 1)))
+                with patch.object(download, "_run", side_effect=responses) as run:
+                    with self.assertRaises(guard.SkillError):
+                        download._catalog("ohg", series, "best")
+                    run.assert_called_once()
+
+    def test_no_truncation_on_real_gap_partial_page_or_wrong_identity(self):
+        for reason in ("gap", "partial", "wrong_id", "different_count", "duplicate", "unverified", "empty"):
+            with self.subTest(reason=reason):
+                body = listing()
+                body["items"].pop(2 if reason == "gap" else -1)
+                info = dict(id=SID, title="样本", episode_count=4)
+                if reason == "partial":
+                    body["has_more"] = True
+                if reason == "wrong_id":
+                    info["id"] = str(int(SID) + 1)
+                if reason == "different_count":
+                    info["episode_count"] = 5
+                if reason == "duplicate":
+                    body["items"][1]["id"] = body["items"][0]["id"]
+                if reason == "unverified":
+                    body.pop("has_more")
+                if reason == "empty":
+                    body["items"].clear()
+                responses = [subprocess.CompletedProcess([], 0, json.dumps(payload), "") for payload in (body, info)]
+                with patch.object(download, "_run", side_effect=responses), self.assertRaises(guard.SkillError):
+                    download._catalog("ohg", SERIES, "best", full=True)
+
     def test_invalid_or_incomplete_list(self):
         for changes in ({"id": ""}, {"series_id": "wrong"}, {"id": "vid1"},
                         {"number": 1}, {"number": 5.5}, {"number": 7}):
@@ -153,6 +191,9 @@ class ExportTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def transport(self, args, **kwargs):
+        if args[1] == "info":
+            info = dict(id=SID, title="样本", episode_count=5)
+            return subprocess.CompletedProcess(args, 0, json.dumps(info), "")
         if args[1] == "episodes":
             return subprocess.CompletedProcess(args, 0, json.dumps(self.body), "")
         self.assertEqual(args[1], "download")
@@ -176,6 +217,18 @@ class ExportTests(unittest.TestCase):
     def titles(self, path):
         info = media._probe(cli.ffprobe(), path, "chapter_tags=title")
         return [c["tags"]["title"] for c in info.get("chapters", [])]
+
+    def test_reconciled_season_uses_correct_progress_chapters_and_recheck(self):
+        self.config.update(series=dict(SERIES, count=7), episodes=list(range(1, 8)), full_series=True)
+        path = self.export()
+        self.assertEqual(self.titles(path), [f"第{i:03d}集" for i in range(1, 6)])
+        self.assertEqual(self.requests, [[1, 2, 3, 4, 5]])
+        self.assertEqual([e["count"] for e in self.events if e["type"] == "catalog"], [5])
+        self.assertEqual([e["total"] for e in self.events if e["type"] == "progress"], [5, 5])
+        logs = "\n".join(e.get("message", "") for e in self.events)
+        for detail in ("预期 7 集", "返回 5 条", "单季详情 5 集", "预期 5 集", "校验入库 5 集", "合并与体检通过"):
+            self.assertIn(detail, logs)
+        self.assertNotIn("cover_url", logs)
 
     def test_cache_migration_tampering_and_identity(self):
         old = self.cache.parent.parent / (SID + "-best")

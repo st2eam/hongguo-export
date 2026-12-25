@@ -22,9 +22,9 @@ import urllib.parse
 import urllib.request
 
 if __package__:
-    from .hg_skill import SkillError, UA, parse_share, platform_key, safe_name, integrity, ffmpeg
+    from .hg_skill import VERSION, SkillError, UA, parse_share, platform_key, safe_name, integrity, ffmpeg
 else:
-    from hg_skill import SkillError, UA, parse_share, platform_key, safe_name, integrity, ffmpeg
+    from hg_skill import VERSION, SkillError, UA, parse_share, platform_key, safe_name, integrity, ffmpeg
 
 Event = dict
 Emit = Callable[[Event], None]
@@ -214,6 +214,8 @@ def plan_seasons(seasons, quality, directory, active):
         name = _target_name(title, quality, None, count)
         outputs.setdefault(name.casefold(), []).append(len(plan))
         plan.append({"id": sid, "title": title, "count": count})
+        if "directory_count" in item:
+            plan[-1]["directory_count"] = item["directory_count"]
     # Titles may be identical, including after Windows filename sanitisation.
     for matches in outputs.values():
         if len(matches) > 1:
@@ -322,15 +324,56 @@ class _Manifest:
         return {n: record["size"] for n, (_, record) in clips.items()}
 
 
-def _catalog(ohg, series, quality):
-    result = _run([ohg, "episodes", series["id"], "--json"], timeout=60)
+def _log(emit, stage, message):
+    if emit:
+        emit({"type": "log", "message": f"【{stage}】{message}"})
+
+
+def _catalog(ohg, series, quality, emit=None, *, full=False):
+    start = time.monotonic()
+    sid, expected = series["id"], series["count"]
     try:
-        if result.returncode:
-            raise ValueError
+        result = _run([ohg, "episodes", sid, "--json"], timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        raise SkillError("【清单】请求超时（60 秒），请检查网络后重试。") from exc
+    if result.returncode:
+        raise SkillError(f"【清单】读取失败（下载器退出码 {result.returncode}），请重新解析后重试。")
+    try:
         payload = json.loads(result.stdout)
     except ValueError as exc:
-        raise SkillError("无法取得可信分集清单，请重新解析后重试。") from exc
-    return integrity.catalog(payload, series["id"], series["count"], quality)
+        raise SkillError("【清单】下载器返回的分集清单不是有效 JSON，请重试。") from exc
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise SkillError("【清单】返回数据缺少分集列表，请重新解析。")
+    numbers = [r["number"] for r in items if isinstance(r, dict) and type(r.get("number")) is int]
+    span = f"{min(numbers)}–{max(numbers)}" if numbers else "无有效集号"
+    page = "分页状态未知"
+    if payload.get("has_more") is False:
+        page = "已到末页"
+    elif payload.get("has_more"):
+        page = "仍有下一页"
+    _log(emit, "清单", f"预期 {expected} 集，返回 {len(items)} 条，集号 {span}，"
+         f"不同集号 {len(set(numbers))} 个，{page}，耗时 {time.monotonic() - start:.2f} 秒。")
+    # Only an implicit full-season request can follow a revised total. Never
+    # infer it from the last row, or resize a manual range or the final recheck.
+    if full and len(items) != expected and payload.get("has_more") is False and 0 < len(items) <= 10000:
+        _log(emit, "复核", "任务集数与清单不同，正在重新读取同一剧集的单季详情。")
+        try:
+            fresh = resolve_id(sid, ohg, run=_run)["count"]
+        except (SkillError, subprocess.TimeoutExpired, OSError) as exc:
+            raise SkillError(f"【复核】任务 {expected} 集，清单 {len(items)} 条，无法核实单季详情，未调整集数。") from exc
+        _log(emit, "复核", f"单季详情 {fresh} 集，清单 {len(items)} 条。")
+        if fresh != len(items):
+            missing = sorted(set(range(1, fresh + 1)) - set(numbers))
+            gap = f"缺少第 {integrity.indices(missing[:12])} 集。" if missing else ""
+            if len(missing) > 12:
+                gap = f"共缺 {len(missing)} 集，前 12 个缺失集号为 {integrity.indices(missing[:12])}。"
+            raise SkillError(f"【复核】单季详情 {fresh} 集与清单 {len(items)} 条不符。{gap}已停止，请稍后重试。")
+        expected = fresh
+    try:
+        return integrity.catalog(payload, sid, expected, quality)
+    except SkillError as exc:
+        raise SkillError(f"【清单】{exc}") from exc
 
 
 def _reported_sizes(stdout: str, batch: list[int], stage: Path) -> dict[int, int]:
@@ -453,6 +496,7 @@ def _download_missing(missing: list[int], manifest: _Manifest, progress: _Progre
     while missing:
         retry = max(attempts[n] for n in missing)
         if retry:
+            _log(emit, "重试", f"第 {retry}/{MAX_RETRIES} 轮，{len(missing)} 集待重试，等待 {2 ** (retry - 1)} 秒。")
             time.sleep(2 ** (retry - 1))
         for n in missing:
             attempts[n] += 1
@@ -495,20 +539,21 @@ def _transfer_round(missing, manifest, progress, control, emit, ohg, series_id, 
                 batch = pending.popleft()
                 stage = Path(tmp) / str(batch[0])
                 stage.mkdir()
-                emit({"type": "log", "message": f"下载第 {','.join(map(str, batch))} 集。"})
+                _log(emit, "下载", f"下载第 {integrity.indices(batch)} 集。")
+                started = time.monotonic()
                 future = transfers.submit(_fetch_batch, ohg, series_id, quality, stage, batch)
-                running[future] = batch, stage
+                running[future] = batch, stage, started
             if running and not checking:
                 wait(running, return_when=FIRST_COMPLETED)
             for future in [f for f in running if f.done()]:
-                batch, stage = running.pop(future)
+                batch, stage, started = running.pop(future)
                 result, reported = future.result()
                 probes = {n: checks.submit(_check_clip, manifest, n, stage / _filename(n), size)
                           for n, size in reported.items()}
-                checking.append((batch, result, probes))
+                checking.append((batch, result, probes, started))
             if not checking:
                 continue
-            batch, result, probes = checking[0]
+            batch, result, probes, started = checking[0]
             if can_dispatch() and not result.returncode and len(probes) == len(batch):
                 continue
             checking.popleft()
@@ -532,6 +577,11 @@ def _transfer_round(missing, manifest, progress, control, emit, ohg, series_id, 
                 if warning:
                     emit({"type": "warning", "episode": n, "message": warning})
             committed = manifest.commit_batch(verified, duplicate)
+            timed_out = result.returncode == -1 and result.stderr == "timeout"
+            status = "请求超时（300 秒）" if timed_out else f"退出码 {result.returncode}"
+            _log(emit, "批次", f"第 {integrity.indices(batch)} 集，{status}，"
+                 f"收到 {len(probes)}/{len(batch)} 集，校验入库 {len(committed)} 集，"
+                 f"{sum(committed.values()) / 1048576:.2f} MiB，含校验耗时 {time.monotonic() - started:.1f} 秒。")
             if committed or duplicate:
                 now = time.monotonic()
                 progress.record(committed, now - last)
@@ -549,12 +599,26 @@ def _transfer_round(missing, manifest, progress, control, emit, ohg, series_id, 
     return failures
 
 
-def _prepare(workspace, series, episodes, quality, emit, control, ohg, probe, jobs):
+def _prepare(workspace, series, episodes, quality, emit, control, ohg, probe, jobs, *, full=False):
     emit({"type": "state", "state": "downloading", "message": f"正在核对分集信息，共 {len(episodes)} 集。"})
-    catalog = _catalog(ohg, series, quality)
+    _log(emit, "任务", f"版本 {VERSION}，剧集编号 {series['id']}，画质 {quality}，"
+         f"{'整季' if full else '指定集数'}，任务总集数 {series['count']}，选中 {len(episodes)} 集。")
+    if "directory_count" in series:
+        _log(emit, "集数", f"系列目录 {series['directory_count']} 集，单季详情 {series['count']} 集，采用单季详情。")
+    if full and episodes != list(range(1, series["count"] + 1)):
+        raise SkillError("整季任务的选集范围不完整，请重新解析。")
+    catalog = _catalog(ohg, series, quality, emit, full=full)
+    if full and len(catalog) != series["count"]:
+        old_count = series["count"]
+        series = {**series, "count": len(catalog)}
+        episodes = sorted(catalog)
+        emit({"type": "catalog", "count": len(catalog),
+              "message": f"【校正】单季详情与完整清单一致，整季从 {old_count} 集调整为 {len(catalog)} 集。"})
     if not episodes or episodes != sorted(set(episodes)) or not set(episodes) <= catalog.keys():
         raise SkillError("选集与分集清单不符。")
+    start = time.monotonic()
     manifest = _Manifest(workspace, catalog, probe, ffmpeg())
+    _log(emit, "缓存", f"清单校验通过，开始核验 {sum(str(n) in manifest.records for n in episodes)} 条本地完成记录。")
     with ThreadPoolExecutor(max_workers=4) as pool:
         sizes = pool.map(manifest.valid, episodes)
         completed = {n: size for n, size in zip(episodes, sizes) if size is not None}
@@ -564,6 +628,7 @@ def _prepare(workspace, series, episodes, quality, emit, control, ohg, probe, jo
         for n in duplicate:
             completed.pop(n)
     missing = [n for n in episodes if n not in completed]
+    _log(emit, "缓存", f"可复用 {len(completed)} 集，待下载 {len(missing)} 集，耗时 {time.monotonic() - start:.1f} 秒。")
     manifest.commit_batch({}, missing)
     progress = _Progress(episodes, completed)
     emit(progress.event())
@@ -579,12 +644,13 @@ def _prepare(workspace, series, episodes, quality, emit, control, ohg, probe, jo
         raise SkillError("仍有分集未下载，未合并成片。")
     # ohg selects by number. Do not publish if the catalogue changed during transfer.
     if missing:
-        current = _catalog(ohg, series, quality)
+        _log(emit, "复核", f"已完成 {len(episodes)} 集，合并前再次比对分集身份与时长。")
+        current = _catalog(ohg, series, quality, emit)
         changed = [n for n in episodes if current[n] != catalog[n]]
         if changed:
             manifest.commit_batch({}, changed)
             raise SkillError(f"下载期间第 {integrity.indices(changed)} 集信息改变，请重新解析。")
-    return [manifest.path(n) for n in episodes]
+    return [manifest.path(n) for n in episodes], episodes
 
 
 def _export(config: dict, emit: Emit, control: _Control, ohg: Path, probe: str) -> None:
@@ -607,16 +673,19 @@ def _export(config: dict, emit: Emit, control: _Control, ohg: Path, probe: str) 
         raise SkillError("下载缓存指向了其他目录，请选择新的保存文件夹。")
     workspace.mkdir(parents=True, exist_ok=True)
     with _workspace_lock(workspace / ".lock"):
-        inputs = _prepare(workspace, series, episodes, quality, emit, control, ohg, probe,
-                          BATCH_SIZE * MAX_BATCHES)
+        inputs, episodes = _prepare(workspace, series, episodes, quality, emit, control, ohg, probe,
+                                    BATCH_SIZE * MAX_BATCHES, full=config.get("full_series") is True)
         publish_dir = Path(tempfile.mkdtemp(dir=workspace, prefix="publish-"))
         staged = publish_dir / output.name
 
         def notify(stage: str, message: str) -> None:
             emit({"type": "state", "state": stage, "message": message})
         try:
+            start = time.monotonic()
             with redirect_stdout(sys.stderr):
                 merge_episodes(inputs, staged, on_stage=notify, numbers=episodes)
+            _log(emit, "成片", f"{len(episodes)} 集合并与体检通过，{staged.stat().st_size / 1048576:.2f} MiB，"
+                 f"耗时 {time.monotonic() - start:.1f} 秒。")
         except BaseException:
             shutil.rmtree(publish_dir, ignore_errors=True)
             raise
@@ -780,6 +849,7 @@ class DownloadService:
         if quality not in QUALITIES or not directory.strip():
             raise ValueError("请选择保存目录和有效画质。")
         self._start({"operation": "download", "series": dict(series), "episodes": selected,
+                     "full_series": not episodes.strip(),
                      "quality": quality, "directory": directory}, "downloading", "正在检查下载环境。")
 
     def _start(self, config: dict, state: str, message: str) -> None:
