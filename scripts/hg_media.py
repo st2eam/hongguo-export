@@ -91,6 +91,18 @@ def _av_streams(info: dict, path: Path) -> tuple[dict, dict]:
     return video, audio
 
 
+def _stream_config(probe: str, path: Path) -> tuple[str, dict]:
+    info = _probe(probe, path, "stream=codec_type,codec_name," + ",".join(_AUDIO_CONFIG),
+                  "-show_data_hash", "sha256")
+    video, audio = _av_streams(info, path)
+    codec = video.get("codec_name")
+    if codec not in _VIDEO_COPY:
+        raise SkillError(f"不支持的视频编码：{codec}")
+    if audio.get("codec_name") != "aac" or not audio.get("extradata_hash"):
+        raise SkillError("仅支持带有效配置的 AAC 音轨")
+    return codec, {field: audio.get(field) for field in _AUDIO_CONFIG}
+
+
 def _scan_timestamps(
     probe: str, path: Path, video_index: int, audio_index: int, *, decode: bool = False,
 ) -> tuple[_PacketClock, _PacketClock]:
@@ -276,8 +288,25 @@ def merge_episodes(
         if not source.is_file():
             raise SkillError(f"分集文件不存在：{source}")
     ffmpeg, ffprobe = hg_skill.ffmpeg(), hg_skill.ffprobe()
+    # Decide before writing any segments. Even the first episode needs a
+    # matching AAC configuration if a later episode uses a different one.
+    configs = []
+    if not h264 and not convert_audio:
+        for source in sources:
+            try:
+                config = _stream_config(ffprobe, source)
+                if configs and config[0] != configs[0][0]:
+                    raise SkillError("分集混用了 HEVC 和 AVC，无法安全流拷贝")
+                configs.append(config)
+            except (SkillError, OSError) as exc:
+                raise SkillError(f"分集 {source.name} 处理失败：{exc}") from exc
+        convert_audio = any(audio != configs[0][1] for _, audio in configs)
     if on_stage is not None:
-        mode = "H.264 转码" if h264 else ("音频转码" if convert_audio else "流拷贝")
+        mode = "流拷贝"
+        if h264:
+            mode = "H.264 转码"
+        elif convert_audio:
+            mode = "AAC 配置不同，统一音频，视频流拷贝" if configs else "音频转码，视频流拷贝"
         on_stage("merging", f"分集校验通过，正在合并 {len(sources)} 集（{mode}）…")
     try:
         with tempfile.TemporaryDirectory(prefix=".hg-media-", dir=output.parent) as tmp:
@@ -290,43 +319,38 @@ def merge_episodes(
             video_args = hg_skill.pick_h264_args() if h264 else []
             for index, source in enumerate(sources, 1):
                 try:
+                    media = source
                     if h264 or convert_audio:
-                        converted = work / f"encoded-{index}.mp4"
+                        media = work / f"encoded-{index}.mp4"
                         encode = video_args if h264 else ["-c:v", "copy"]
                         _checked([*ffmpeg_cmd, "-protocol_whitelist", "file", "-i", source,
                                   *_MAP_AV, "-map_chapters", "-1", *encode,
-                                  "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", converted],
+                                  "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", media],
                                  "分集转码")
-                        source = converted
-                    info = _probe(
-                        ffprobe, source,
-                        "stream=codec_type,codec_name," + ",".join(_AUDIO_CONFIG),
-                        "-show_data_hash", "sha256",
-                    )
-                    video, audio = _av_streams(info, source)
-                    current_codec = video.get("codec_name")
-                    if current_codec not in _VIDEO_COPY:
-                        raise SkillError(f"不支持的视频编码：{current_codec}")
-                    if audio.get("codec_name") != "aac" or not audio.get("extradata_hash"):
-                        raise SkillError("仅支持带有效配置的 AAC 音轨")
-                    current_audio = tuple(audio.get(field) for field in _AUDIO_CONFIG)
+                        current_codec, current_audio = _stream_config(ffprobe, media)
+                    else:
+                        current_codec, current_audio = configs[index - 1]
                     if codec is not None and current_codec != codec:
                         raise SkillError("分集混用了 HEVC 和 AVC，无法安全流拷贝")
                     if audio_config is not None and current_audio != audio_config:
                         raise SkillError("分集的 AAC 配置不同，无法安全流拷贝")
                     codec, audio_config = current_codec, current_audio
-                    audio_rate = int(audio["sample_rate"])
+                    audio_rate = int(current_audio["sample_rate"])
                     bitstream_filter, tag = _VIDEO_COPY[codec]
                     clip = work / f"{index:04d}.mp4"
                     _checked(
-                        [*ffmpeg_cmd, "-protocol_whitelist", "file", "-i", source, *_MAP_AV,
+                        [*ffmpeg_cmd, "-protocol_whitelist", "file", "-i", media, *_MAP_AV,
                          "-map_chapters", "-1", "-c", "copy", "-bsf:v", bitstream_filter,
                          "-tag:v", tag, "-video_track_timescale", str(_VIDEO_RATE), clip],
                         "归一分集",
                     )
+                    if h264 or convert_audio:
+                        media.unlink()
+                        if on_stage and index % 10 == 0:
+                            on_stage("merging", f"已完成转码 {index}/{len(sources)} 集。")
                     segments.append(_normalized_segment(ffprobe, clip, audio_rate))
                     normalized.append(clip)
-                except (hg_skill.SkillError, KeyError, ValueError, ZeroDivisionError) as exc:
+                except (hg_skill.SkillError, KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
                     raise SkillError(f"分集 {source.name} 处理失败：{exc}") from exc
 
             boundaries = _timeline(segments, audio_rate)

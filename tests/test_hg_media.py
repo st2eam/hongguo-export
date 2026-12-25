@@ -41,7 +41,7 @@ class MediaTests(unittest.TestCase):
         self.output = self.directory / "成片 #1.mp4"
 
     def make_clip(self, number, encoder="libx265", size="96x64", scale=15_360, audio_duration="1", *,
-                  video_duration="1", frame_rate=30):
+                  video_duration="1", frame_rate=30, sample_rate=44100):
         clip = self.directory / f"第{number:03d}集.mp4"
         video_options = ["-pix_fmt", "yuv420p10le", "-x265-params", "pools=1:frame-threads=1:log-level=error"]
         if encoder == "libx264":
@@ -49,7 +49,7 @@ class MediaTests(unittest.TestCase):
         subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
              f"testsrc2=s={size}:r={frame_rate}:d={video_duration}",
-             "-f", "lavfi", "-i", f"sine=sample_rate=44100:duration={audio_duration}",
+             "-f", "lavfi", "-i", f"sine=sample_rate={sample_rate}:duration={audio_duration}",
              "-c:v", encoder, "-preset", "fast", *video_options, "-video_track_timescale", str(scale),
              "-c:a", "aac", str(clip)],
             check=True, capture_output=True,
@@ -86,7 +86,38 @@ class MediaTests(unittest.TestCase):
 
         hg_media.merge_episodes([first, second], self.output)
 
-        self.assertTrue(self.output.is_file())
+        _, audio = hg_media._stream_config("ffprobe", self.output)
+        self.assertEqual(audio, hg_media._stream_config("ffprobe", first)[1])
+
+    def test_mixed_aac_converts_all_audio_and_preserves_video_and_originals(self):
+        clips = [self.make_clip(i, sample_rate=rate) for i, rate in enumerate((44100, 44100, 48000), 1)]
+        originals = [p.read_bytes() for p in clips]
+        messages = []
+        with patch.object(hg_media, "_checked", wraps=hg_media._checked) as commands:
+            hg_media.merge_episodes(clips, self.output, lambda _, msg: messages.append(msg))
+        encodes = [call.args[0] for call in commands.call_args_list if call.args[1] == "分集转码"]
+        self.assertEqual(len(encodes), 3)
+        self.assertTrue(all(cmd[cmd.index("-c:v") + 1] == "copy" for cmd in encodes))
+        self.assertIn("AAC 配置不同", messages[0])
+        codec, audio = hg_media._stream_config("ffprobe", self.output)
+        self.assertEqual((codec, audio["profile"], audio["sample_rate"], audio["channels"]),
+                         ("hevc", "LC", "48000", 2))
+        self.assertEqual([p.read_bytes() for p in clips], originals)
+        self.assertEqual(set(self.directory.iterdir()), {*clips, self.output})
+
+    def test_profile_change_at_same_rate_triggers_conversion(self):
+        first, second = self.make_clip(1), self.make_clip(2)
+        probe_config = hg_media._stream_config
+
+        def profile(probe, path):
+            codec, audio = probe_config(probe, path)
+            if path == first:
+                audio["profile"] = "HE-AACv2"
+            return codec, audio
+
+        with patch.object(hg_media, "_stream_config", side_effect=profile):
+            hg_media.merge_episodes([first, second], self.output)
+        self.assertEqual(probe_config("ffprobe", self.output)[1]["sample_rate"], "48000")
 
     def test_long_chapter_uses_millisecond_movie_clock(self):
         # At 11,289,600 ticks/s (LCM of the video and audio clocks), a 200 s

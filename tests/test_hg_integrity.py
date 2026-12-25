@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -24,6 +25,29 @@ SERIES = {"id": SID, "title": "样本", "count": 5}
 def listing():
     return {"items": [{"number": n, "id": f"vid{n}", "series_id": SID, "duration_seconds": 1,
                        "cover_url": "omitted"} for n in range(1, 6)], "has_more": False}
+
+
+class StreamHashTests(unittest.TestCase):
+    video, audio = "a" * 64, "b" * 64
+    header = "#format: stream checksums\n#version: 2\n#hash: SHA256\n"
+    rows = f"0,    21044341, {video}\n1,     2734754, {audio}\n"
+
+    def test_both_formats_produce_identical_cache_keys(self):
+        old = f"0,v,SHA256={self.video}\n1,a,SHA256={self.audio}\n"
+        new = self.header + f"#extradata 0, 204, {'c' * 64}\n#stream#, size, hash\n" + self.rows
+        for output in (old, new, new.replace("\n", "\r\n")):
+            self.assertEqual(guard._stream_hashes(output.encode()), {"v": self.video, "a": self.audio})
+
+    def test_invalid_fingerprints_are_rejected(self):
+        for output in (self.header + self.rows.splitlines()[0], self.header + self.rows * 2,
+                       self.header + self.rows.replace("\n1,", "\n0,"),
+                       self.header + self.rows.replace("2734754", "0"),
+                       self.header + self.rows.replace(self.audio, hashlib.sha256(b"").hexdigest()),
+                       self.header + self.rows[:-2], self.rows,
+                       self.header.replace("SHA256", "SHA512") + self.rows,
+                       self.header.replace("version: 2", "version: 3") + self.rows):
+            with self.subTest(output=output), self.assertRaises(guard.SkillError):
+                guard._stream_hashes(output.encode())
 
 
 class CatalogueTests(unittest.TestCase):
@@ -195,6 +219,19 @@ class ExportTests(unittest.TestCase):
         self.export()
         self.assertEqual(self.requests[-1], [3])
         self.assertTrue(any("无参考时长" in e.get("message", "") for e in self.events))
+
+    def test_unsupported_hash_format_stops_early_and_preserves_cache(self):
+        self.config["episodes"] = [1]
+        self.export()
+        saved = (self.cache / "completed.json").read_bytes()
+        with patch.object(guard, "_stream_hashes", side_effect=guard.StreamHashFormatError()):
+            with self.assertRaisesRegex(guard.SkillError, "指纹格式"):
+                self.export()
+            self.assertEqual((self.cache / "completed.json").read_bytes(), saved)
+            self.config["episodes"] = [2]
+            with self.assertRaisesRegex(guard.SkillError, "第 2 集校验失败.*指纹格式"):
+                self.export()
+        self.assertEqual(self.requests, [[1], [2]])
 
     def test_catalog_change_prevents_publish(self):
         old = guard.catalog(self.body, SID, 5, "best")

@@ -29,7 +29,7 @@ else:
     import hg_integrity as integrity
 
 SkillError = integrity.SkillError
-VERSION = "1.0.0"
+VERSION = "1.0.3"
 CHAPTER_TIMESCALE = 1000
 OHG_VERSION = "v0.4.1"
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -320,11 +320,6 @@ def decrypt_one(src: Path, dst: Path) -> str:
 
 # ---------------------------------------------------------------- probes
 
-def audio_profile(f: Path) -> str:
-    p = run([ffprobe(), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=profile", "-of", "csv=p=0", str(f)], capture=True)
-    return (p.stdout or "").strip()
-
-
 def ffconcat_quote(p: Path) -> str:
     s = str(p.resolve()).replace("\\", "/")
     return s.replace("'", "'\\''")
@@ -393,11 +388,9 @@ def merge_plain(files: dict[int, Path], output: Path, args, *, inspected=False) 
         repeated = integrity.duplicates(records)
         if repeated:
             raise SkillError(f"第 {integrity.indices(repeated)} 集内容完全相同，请检查本地文件。")
-    # Preserve the existing automatic AAC conversion for mixed audio profiles.
-    mixed = not args.h264 and len({audio_profile(f) for f in inputs}) > 1
     media.merge_episodes(inputs, output, lambda _stage, message: log(message),
                          numbers=list(files), chapters=not args.no_chapters,
-                         h264=args.h264, convert_audio=mixed, full=args.full)
+                         h264=args.h264, full=args.full)
     log(f"体检通过，已发布：{output}")
 
 

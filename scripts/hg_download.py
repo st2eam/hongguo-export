@@ -256,6 +256,8 @@ class _Manifest:
         try:
             if path.stat().st_size == record.get("size") and self.inspect(episode, path) == record:
                 return record["size"]
+        except integrity.StreamHashFormatError:
+            raise
         except (OSError, SkillError):
             pass
         return None
@@ -478,6 +480,8 @@ def _transfer_round(missing, manifest, progress, control, emit, ohg, series_id, 
                 try:
                     verified[n] = check.result()
                     observed[n] = verified[n][1]
+                except integrity.StreamHashFormatError as exc:
+                    raise SkillError(f"第 {n} 集校验失败，{exc}。已停止下载。") from exc
                 except SkillError as exc:
                     failures.setdefault(str(exc), set()).add(n)
             duplicate = integrity.duplicates(observed)

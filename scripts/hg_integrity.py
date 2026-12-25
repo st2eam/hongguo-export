@@ -13,6 +13,13 @@ class SkillError(Exception):
     pass
 
 
+class StreamHashFormatError(SkillError):
+    """A different clip cannot fix an unsupported FFmpeg output format."""
+
+    def __init__(self):
+        super().__init__("无法识别 FFmpeg 的音视频指纹格式，请检查媒体工具版本")
+
+
 def catalog(payload: dict, sid: str, total: int, quality: str) -> dict[int, dict]:
     """Take only stable identifiers and duration, never URLs or session data."""
     rows = {}
@@ -63,6 +70,32 @@ def _read(cmd):
     return result.stdout
 
 
+def _stream_hashes(output: bytes) -> dict[str, str]:
+    # The two -map arguments in inspect_clip fix the output order to video, audio.
+    lines = [line.strip() for line in output.decode("ascii", "replace").splitlines() if line.strip()]
+    rows = [line for line in lines if not line.startswith("#")]
+    # FFmpeg 9.1 streamhash v2 moves the algorithm into the header and
+    # replaces the media type with the byte count. Ignore #extradata hashes.
+    versions = [line for line in lines if line.startswith("#version:")]
+    algorithms = [line for line in lines if line.startswith("#hash:")]
+    v2 = versions == ["#version: 2"] and algorithms == ["#hash: SHA256"]
+    if (versions or algorithms) and not v2:
+        raise StreamHashFormatError()
+    if len(rows) != 2:
+        raise SkillError("无法取得完整音视频指纹")
+    streams = {}
+    for index, kind in enumerate(("v", "a")):
+        prefix = rf"{index},\s*(?P<size>\d+),\s*" if v2 else f"{index},{kind},SHA256="
+        match = re.fullmatch(prefix + r"(?P<digest>[a-f0-9]{64})", rows[index])
+        if not match:
+            raise StreamHashFormatError()
+        digest = match["digest"]
+        if (v2 and int(match["size"]) == 0) or digest == hashlib.sha256(b"").hexdigest():
+            raise SkillError("无法取得完整音视频指纹")
+        streams[kind] = digest
+    return streams
+
+
 def inspect_clip(path: Path, probe: str, ffmpeg: str, expected: int | None = None) -> dict:
     if path.is_symlink() or not path.is_file():
         raise SkillError("分集不存在或路径异常")
@@ -85,9 +118,7 @@ def inspect_clip(path: Path, probe: str, ffmpeg: str, expected: int | None = Non
     hashes = _read([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
                     "-i", path, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
                     "-f", "streamhash", "-hash", "sha256", "-"])
-    streams = dict(re.findall(r"^\d+,([va]),SHA256=([a-f0-9]{64})\s*$", hashes.decode("ascii", "replace"), re.M))
-    if set(streams) != {"v", "a"} or hashlib.sha256(b"").hexdigest() in streams.values():
-        raise SkillError("无法取得完整音视频指纹")
+    streams = _stream_hashes(hashes)
     record = fingerprint(path)
     if record["size"] != stat.st_size or path.stat().st_mtime_ns != stat.st_mtime_ns:
         raise SkillError("校验期间分集发生变化")
