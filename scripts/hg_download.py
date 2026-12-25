@@ -136,7 +136,7 @@ def resolve_link(text: str, ohg: Path, *, fetcher=_fetch_share, run=_run) -> dic
     return resolve_id(series_id, ohg, title_hint=title_hint, run=run, strict=False)
 
 
-def resolve_id(series_id, ohg, *, title_hint="", run=_run, strict=True):
+def resolve_id(series_id, ohg, *, title_hint="", run=_run, strict=True, details=False):
     if not isinstance(series_id, str) or not DIGITS.fullmatch(series_id):
         raise SkillError("无效的剧集编号。")
     result = run([ohg, "info", series_id, "--json"], timeout=45)
@@ -157,7 +157,14 @@ def resolve_id(series_id, ohg, *, title_hint="", run=_run, strict=True):
     except (TypeError, KeyError, ValueError) as exc:
         raise SkillError("剧集信息不完整，未开始下载。请尝试新的红果分享链接。") from exc
     title = " ".join(title.split())[:240]
-    return {"id": canonical, "title": title, "count": count}
+    series = {"id": canonical, "title": title, "count": count}
+    if details:
+        if __package__:
+            from . import hg_rank
+        else:
+            import hg_rank
+        return hg_rank.details(ohg, run, series, payload)
+    return series
 
 
 def episode_numbers(selection: str, total: int) -> list[int]:
@@ -177,11 +184,11 @@ def episode_numbers(selection: str, total: int) -> list[int]:
     return sorted(episodes)
 
 
-def _target_name(title: str, quality: str, chosen: list[int], count: int) -> str:
+def _target_name(title: str, quality: str, chosen: list[int] | None, count: int) -> str:
     title = safe_name(title).strip(" .") or "红果剧集"
     if re.fullmatch(r"(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])", title.split(".", 1)[0]):
         title = "红果_" + title
-    if len(chosen) == count:
+    if chosen is None or len(chosen) == count:
         scope = "全集"
     elif len(chosen) == 1:
         scope = f"第{chosen[0]:03d}集"
@@ -189,6 +196,36 @@ def _target_name(title: str, quality: str, chosen: list[int], count: int) -> str
         digest = hashlib.sha256(",".join(map(str, chosen)).encode()).hexdigest()[:8]
         scope = f"第{chosen[0]:03d}-{chosen[-1]:03d}集({len(chosen)}集)-{digest}"
     return f"{title}_{scope}_{quality}.mp4"
+
+
+def plan_seasons(seasons, quality, directory, active):
+    """Validate the entire selection before enqueuing the first task."""
+    if not directory or not Path(directory).is_dir() or quality not in QUALITIES:
+        raise ValueError("请选择有效的保存目录和画质。")
+    seen, outputs, plan = set(), {}, []
+    for item in seasons:
+        sid, title, count = item["id"], item["title"], item["count"]
+        if (not DIGITS.fullmatch(sid) or sid in seen or not title.strip()
+                or type(count) is not int or not 0 < count <= 10000):
+            raise ValueError("所选季重复或没有可用分集，请刷新后重试。")
+        if sid in active:
+            raise ValueError(f"《{title}》已有进行中的任务，请取消勾选该季。")
+        seen.add(sid)
+        name = _target_name(title, quality, None, count)
+        outputs.setdefault(name.casefold(), []).append(len(plan))
+        plan.append({"id": sid, "title": title, "count": count})
+    # Titles may be identical, including after Windows filename sanitisation.
+    for matches in outputs.values():
+        if len(matches) > 1:
+            for i in matches:
+                plan[i]["title"] = f"[{plan[i]['id']}] {plan[i]['title']}"
+    names = set()
+    for item in plan:
+        name = _target_name(item["title"], quality, None, item["count"])
+        if name.casefold() in names or os.path.lexists(Path(directory) / name):
+            raise ValueError(f"文件名冲突：{name}。请更换目录或调整选季。")
+        names.add(name.casefold())
+    return plan
 
 
 def _filename(episode: int) -> str:
@@ -608,6 +645,9 @@ def _worker() -> int:
             page = hg_rank.fetch(ohg, _run, config.get("content", ""), config.get("board", ""),
                                  config.get("cursor", ""))
             emit({"type": "ranking", "page": page})
+        elif config["operation"] == "details":
+            control_input.close()
+            emit({"type": "details", "page": resolve_id(config["id"], ohg, details=True)})
         elif config["operation"] in ("resolve", "rank_info"):
             control_input.close()
             if config["operation"] == "rank_info":

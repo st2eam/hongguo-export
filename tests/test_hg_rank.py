@@ -34,6 +34,57 @@ def response(obj):
     return SimpleNamespace(stdout=json.dumps(obj), returncode=0)
 
 
+def season_page():
+    current = dict(id=SID, title="测试第二季", count=9, index=2)
+    return dict(current=current, album="7706131163806436390", description="一个系列的故事。", cover="", warning="",
+                seasons=[dict(id=str(int(SID)-1), title="测试第一季", count=7, index=1), current,
+                         dict(id=str(int(SID)+1), title="测试第三季", count=0, index=3)])
+
+
+class SeriesTests(unittest.TestCase):
+    def test_verified_album_preserves_info_sorts_and_disables_unreleased(self):
+        data = season_page()
+        info = dict(id=SID, title=data["current"]["title"], episode_count=9, season_index=2,
+                    related_album_id=data["album"], description=data["description"], cover_url="file:///bad")
+        rows = [dict(series_id=r["id"], title=r["title"], episode_count=r["count"], index=r["index"])
+                for r in reversed(data["seasons"])]
+        rows[0].pop("episode_count")
+        rows[1]["episode_count"] = 1
+        rows.extend([rows[-1], {"series_id": "x", "title": "坏数据", "episode_count": 10}])
+        run = Mock(side_effect=[response(info), response(dict(id=data["album"], seasons=rows))])
+        result = download.resolve_id(SID, "ohg", run=run, details=True)
+        self.assertEqual(result, data)
+        self.assertEqual([c.args[0][1] for c in run.call_args_list], ["info", "seasons"])
+
+    def test_unknown_album_isolated_from_verified_season(self):
+        data = season_page()
+        for value in (dict(id=SID, seasons=[dict(series_id=SID, title="测试")]),
+                      dict(id=data["album"], seasons=[]), TimeoutError()):
+            run = Mock(side_effect=value if isinstance(value, Exception) else [response(value)])
+            page = rank.details("ohg", run, data["current"], dict(related_album_id=data["album"], season_index=2))
+            self.assertTrue(page["warning"])
+            self.assertEqual(page["seasons"], [data["current"]])
+        run = Mock()
+        single = rank.details("ohg", run, data["current"], {})
+        self.assertEqual(len(single["seasons"]), 1)
+        self.assertFalse(single["warning"])
+        run.assert_not_called()
+
+    def test_batch_checks_all_targets_and_disambiguates_names(self):
+        first, second, unavailable = season_page()["seasons"]
+        with tempfile.TemporaryDirectory() as root:
+            for choices, active in (([first, second], {SID}), ([first, first], set()), ([unavailable], set())):
+                with self.assertRaises(ValueError):
+                    download.plan_seasons(choices, "best", root, active)
+            path = Path(root) / "测试第二季_全集_best.mp4"
+            path.write_bytes(b"existing")
+            with self.assertRaisesRegex(ValueError, "文件名冲突"):
+                download.plan_seasons([first, second], "best", root, set())
+            self.assertEqual(path.read_bytes(), b"existing")
+            result = download.plan_seasons([first, dict(second, title=first["title"])], "720p", root, set())
+            self.assertNotEqual(result[0]["title"], result[1]["title"])
+
+
 class RankTests(unittest.TestCase):
     def test_dynamic_default_and_invalid_filter(self):
         run = Mock(side_effect=[response(sample(board="rec")), response(sample())])
@@ -133,7 +184,7 @@ class RankTests(unittest.TestCase):
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QSettings, Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
     import hg_gui as gui
@@ -162,6 +213,10 @@ class RankWindowTests(unittest.TestCase):
         stub = patch.object(rank, "RankRequest", request)
         stub.start()
         self.addCleanup(stub.stop)
+        self.settings = QSettings(str(self.root / "details.ini"), QSettings.IniFormat)
+        settings = patch("hg_details.QSettings", return_value=self.settings)
+        settings.start()
+        self.addCleanup(settings.stop)
         with patch.object(gui, "RankPage", lambda: RankPage(self.root)):
             self.win = gui.DownloaderWindow(lambda emit: Mock(busy=False))
         self.win.show()
@@ -175,8 +230,137 @@ class RankWindowTests(unittest.TestCase):
 
     def send(self, **event):
         self.requests[-1].results.put(event)
-        self.view.poll()
+        (self.win.detail if self.win.on_details() else self.view).poll()
         self.app.processEvents()
+
+    def test_open_from_ranking_and_return_without_starting_tasks(self):
+        self.win.show_rank()
+        self.send(type="ranking", page=rank.normalise(sample()))
+        row = self.view.view.visualRect(self.view.rows.index(0))
+        QTest.mouseClick(self.view.view.viewport(), Qt.LeftButton, pos=row.center())
+        self.assertTrue(self.win.on_details())
+        self.assertEqual(self.requests[-1].config, dict(operation="details", id=SID))
+        old = self.requests[-1]
+        self.win.close_current()
+        self.assertTrue(old.cancel.is_set())
+        self.assertTrue(self.win.on_rank())
+        QTest.keyClick(self.view.view, Qt.Key_Right)
+        old.results.put(dict(type="details", page=season_page()))
+        self.send(type="error")
+        d = self.win.detail
+        self.assertFalse(d.start.isEnabled())
+        d.reload.click()
+        self.send(type="details", page=season_page())
+        self.assertEqual(d.title.text(), "测试第二季")
+        self.assertIn("故事", d.description.text())
+        self.assertIn("已出 2 季", d.stats.text())
+        self.assertEqual(self.win.stack.count(), 1)
+        d.return_button.click()
+        self.assertTrue(self.win.on_rank())
+
+    def test_multi_season_download_reuses_full_draft_and_keeps_settings(self):
+        draft = self.win.stack.currentWidget()
+        draft.ready_from_rank(dict(id=SID, title="测试第二季", count=9))
+        draft._details.click()
+        self.send(type="details", page=season_page())
+        d = self.win.detail
+        self.assertEqual([c.isChecked() for c in d.checks], [False, True, False])
+        self.assertFalse(d.checks[2].isEnabled())
+        d.all.click()
+        self.assertIn("16 集", d.summary.text())
+        d.all.click()
+        self.assertFalse(d.start.isEnabled())
+        d.all.click()
+        d.directory.clear()
+        d.start.click()
+        self.assertTrue(d.error.isVisible())
+        self.assertFalse(self.win.busy())
+        d.directory.setText(str(self.root))
+        d.quality.setCurrentIndex(d.quality.findData("720p"))
+        d.start.click()
+        self.assertFalse(self.win.on_details())
+        self.assertEqual(len(self.win.busy()), 2)
+        self.assertEqual(self.win.stack.count(), 2)
+        self.assertIsNot(self.win.stack.currentWidget(), draft)
+        for p in self.win.busy():
+            p._service.download.assert_called_once_with(p._series, "", "720p", str(self.root))
+            p._operation = None
+        self.assertEqual(self.win.stack.currentWidget()._series["title"], "测试第一季")
+
+    def test_manual_link_deduplication_persistence_and_refresh(self):
+        page = season_page()
+        self.win.resize(390, 370)
+        self.win.show_details(page["current"])
+        self.send(type="details", page=page)
+        d = self.win.detail
+        d.link.click()
+        d.url.setText("https://novelquickapp.com/s/test/")
+        d.attach.click()
+        self.send(type="resolved", series=page["current"])
+        self.assertIn("已在", d.error.text())
+        extra = dict(id=str(int(SID)+4), title="外传", count=15, unrelated="omitted")
+        d.attach.click()
+        self.send(type="resolved", series=extra)
+        self.assertEqual(len(d.checks), 4)
+        self.assertNotIn("omitted", self.settings.value(d.key))
+        self.assertNotIn("https", self.settings.value(d.key))
+        d.reload.click()
+        self.send(type="details", page=page)
+        self.assertEqual(d.checks[-1].item["title"], "外传")
+        self.assertLess(d.start.geometry().right(), d.width())
+        d.unlink(extra["id"])
+        self.assertEqual(len(d.checks), 3)
+        self.assertEqual(self.settings.value(d.key), "[]")
+
+    def test_real_scheduler_orders_seasons_and_preserves_custom_selection(self):
+        scheduler = download.DownloadScheduler()
+        self.win._factory = lambda emit: download.DownloadService(emit, scheduler)
+        page = season_page()
+        draft = self.win.stack.currentWidget()
+        draft.ready_from_rank(page["current"])
+        draft._episodes.setText("2,4")
+        draft._directory.setText(str(self.root))
+        draft._details.click()
+        self.send(type="details", page=page)
+        d = self.win.detail
+        d.all.click()
+        started = queue.Queue()
+
+        def worker(*args):
+            child = Mock(events=queue.Queue())
+            child.send.side_effect = lambda line: started.put((json.loads(line), child))
+            child.wait.return_value = 0
+            context = Mock()
+            context.__enter__ = Mock(return_value=child)
+            context.__exit__ = Mock(return_value=False)
+            return context
+
+        with patch("hg_process.WorkerProcess", worker):
+            d.start.click()
+            first, child = started.get(timeout=3)
+            self.app.processEvents()
+            self.assertEqual(first["episodes"], list(range(1, 8)))
+            self.assertEqual(first["series"]["id"], page["seasons"][0]["id"])
+            self.assertEqual(len(self.win.busy()), 2)
+            self.assertIn("queued", [p._phase for p in self.win.busy()])
+            self.assertEqual(draft._episodes.text(), "2,4")
+            self.assertEqual(draft._phase, "ready")
+            self.win.show_details(page["current"])
+            self.send(type="details", page=page)
+            self.assertFalse(d.all.isEnabled())
+            child.events.put({"type": "state", "state": "merging"})
+            second, other = started.get(timeout=3)
+            self.assertEqual(second["episodes"], list(range(1, 10)))
+            self.assertEqual(second["series"]["id"], SID)
+            child.events.put(None)
+            other.events.put(None)
+            end = time.monotonic() + 3
+            while self.win.busy() and time.monotonic() < end:
+                self.app.processEvents()
+                time.sleep(.01)
+            self.assertFalse(self.win.busy())
+            self.assertTrue(d.all.isEnabled())
+            self.assertEqual(self.win.caption.text(), "剧集详情")
 
     def test_late_reply_ignored_and_scroll_restored(self):
         self.assertEqual(self.requests, [])

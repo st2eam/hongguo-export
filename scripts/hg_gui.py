@@ -34,10 +34,12 @@ except ImportError as exc:
 
 if __package__:
     from .hg_rank_ui import RankPage
+    from .hg_details import DetailPage
     from . import hg_gui_theme as appearance, hg_widgets as widgets, hg_motion as motion
 else:
     import hg_gui_theme as appearance
     from hg_rank_ui import RankPage
+    from hg_details import DetailPage
     import hg_widgets as widgets
     import hg_motion as motion
 
@@ -385,7 +387,12 @@ class MainWindow(QMainWindow):
         confirmation.setSpacing(3)
         self._confirmed_title = _label(lines=1, size=15, weight=QFont.Weight.DemiBold)
         self._confirmed_count = _label(muted=True)
-        confirmation.addWidget(self._confirmed_title)
+        title_row = QHBoxLayout()
+        title_row.addWidget(self._confirmed_title, 1)
+        self._details = widgets.Button("详情与选季", small=True)
+        self._details.setVisible(self.embedded)
+        title_row.addWidget(self._details)
+        confirmation.addLayout(title_row)
         confirmation.addWidget(self._confirmed_count)
         layout.addWidget(self._confirmation)
 
@@ -1295,6 +1302,8 @@ class DownloaderWindow(QMainWindow):
         self.surfaces.addWidget(self.stack)
         self.rank = RankPage()
         self.rank.resolved.connect(self.from_rank)
+        self.rank.details.connect(self.show_details)
+        self.detail = None
         self.surfaces.addWidget(self.rank)
         area.addWidget(self.surfaces,1)
         self.scrim = QPushButton(self.body)
@@ -1358,7 +1367,7 @@ class DownloaderWindow(QMainWindow):
         self.theme_icon = self.icon_button("system","切换主题",self.cycle_theme)
         side.addWidget(self.theme_icon,0,Qt.AlignHCenter)
         for key,callback in (("Ctrl+N",self.add_task),("Ctrl+W",self.close_current),("Ctrl+B",self.toggle_sidebar),
-                             ("Ctrl+R",self.show_rank),("F5",lambda:self.rank.refresh() if self.on_rank() else None),
+                             ("Ctrl+R",self.show_rank),("F5",self.refresh_catalogue),
                              ("Ctrl+Tab",lambda:self.next_task(1)),("Ctrl+Shift+Tab",lambda:self.next_task(-1))):
             QShortcut(key,self,activated=callback)
         self.add_task()
@@ -1391,6 +1400,9 @@ class DownloaderWindow(QMainWindow):
         self._theme = t
         appearance.apply_theme(self,t)
         self.rank.set_theme(t)
+        if self.detail:
+            self.detail.quality.theme = t
+            self.detail.quality.update()
         self.theme_choice.theme = t
         self.indicator.setStyleSheet(f"background:{t.field if not t.dark else t.tint};border-radius:12px")
         appearance.set_caption_theme(self,t.dark)
@@ -1417,6 +1429,7 @@ class DownloaderWindow(QMainWindow):
         row.number = self.counter
         self.rows[page] = row
         self.stack.addWidget(page)
+        page._details.clicked.connect(lambda: self.show_details(page._series))
         page.status_changed.connect(lambda:self.status(page))
         page.theme_changed.connect(self.refresh_theme)
         page.closed.connect(lambda:self.remove_page(page))
@@ -1427,10 +1440,73 @@ class DownloaderWindow(QMainWindow):
     def on_rank(self):
         return self.surfaces.currentWidget() is self.rank
 
+    def on_details(self):
+        return self.detail is not None and self.surfaces.currentWidget() is self.detail
+
+    def refresh_catalogue(self):
+        if self.on_rank():
+            self.rank.refresh()
+        elif self.on_details():
+            self.detail.refresh()
+
+    def active_series(self):
+        return {p._series["id"] for p in self.busy() if p._series}
+
+    def show_details(self, series):
+        if self._closing or not series:
+            return
+        current = self.stack.currentWidget()
+        if not self.detail:
+            self.detail = DetailPage(self.rank.covers.root, current._quality)
+            self.detail.quality.theme = self._theme
+            self.detail.back.connect(self.leave_details)
+            self.detail.submitted.connect(self.download_seasons)
+            self.surfaces.addWidget(self.detail)
+        from_rank = self.on_rank()
+        if from_rank:
+            self.rank.stop()
+        self.surfaces.setCurrentWidget(self.detail)
+        self.detail.open_series(series, self.active_series(), current, from_rank)
+        self.highlight()
+        self.detail.return_button.setFocus()
+
+    def leave_details(self):
+        if self.detail.from_rank:
+            self.show_rank()
+        else:
+            self.select(self.stack.currentWidget())
+
+    def download_seasons(self, seasons, quality, directory):
+        if not self.on_details() or self._closing or not seasons:
+            return
+        api = _download_api()
+        try:
+            plan = api.plan_seasons(seasons, quality, directory, self.active_series())
+        except ValueError as exc:
+            self.detail.show_error(str(exc))
+            return
+        # Reuse empty full-season drafts, preserving any custom episode selections.
+        drafts = {p._series["id"]: p for p in self.rows if p._series and p._phase == "ready"
+                  and not p._episodes.text().strip() and not p._operation}
+        tasks = []
+        for series in plan:
+            page = drafts.get(series["id"]) or self.add_task()
+            page._quality.setCurrentIndex(page._quality.findData(quality))
+            page._directory.setText(directory)
+            if page._series is None:
+                page.ready_from_rank(series)
+            else:
+                page._series = series
+            page._download_series()
+            tasks.append(page)
+        self.select(tasks[0])
+
     def show_rank(self):
         if self.drawer:
             self.toggle_sidebar()
         if not self.on_rank():
+            if self.on_details():
+                self.detail.stop()
             self.surfaces.setCurrentWidget(self.rank)
             self.rank.enter()
         self.highlight()
@@ -1459,7 +1535,9 @@ class DownloaderWindow(QMainWindow):
             self.toggle_sidebar()
         if self.on_rank():
             self.rank.stop()
-            self.surfaces.setCurrentWidget(self.stack)
+        if self.on_details():
+            self.detail.stop()
+        self.surfaces.setCurrentWidget(self.stack)
         self.stack.setCurrentWidget(page)
         self.refresh_theme()
         self.place()
@@ -1476,11 +1554,13 @@ class DownloaderWindow(QMainWindow):
         if not row:
             return
         data = TaskSummary.read(page,row.number)
+        if self.on_details():
+            self.detail.update_busy(self.active_series())
         regroup = not row.data or data.group != row.data.group
         row.bind(data)
         if regroup:
             self.regroup()
-        if page is self.stack.currentWidget() and not self.on_rank():
+        if page is self.stack.currentWidget() and self.surfaces.currentWidget() is self.stack:
             self.caption.set_full_text(data.title)
         if self._closing and not self.busy():
             QTimer.singleShot(0,self,self.close)
@@ -1504,20 +1584,22 @@ class DownloaderWindow(QMainWindow):
         page = self.stack.currentWidget()
         if page not in self.rows:
             return
-        ranking = self.on_rank()
+        details = self.on_details()
+        ranking = self.on_rank() or (details and self.detail.from_rank)
         self.rank_button.setChecked(ranking)
         self.rank_button.setProperty("quiet",not ranking)
         self.rank_button.update()
         self.indicator.setVisible(not ranking)
-        self.close_button.setToolTip("返回任务 (Ctrl+W)" if ranking else "关闭当前任务 (Ctrl+W)")
+        back = "返回排行榜" if details and ranking else "返回任务"
+        self.close_button.setToolTip(f"{back} (Ctrl+W)" if ranking or details else "关闭当前任务 (Ctrl+W)")
         self.close_button.setAccessibleName(self.close_button.toolTip())
         for task,row in self.rows.items():
             row.active = page is task and not ranking
             row.setCheckable(True)
             row.setChecked(row.active)
             row.update()
-        if ranking:
-            self.caption.set_full_text("排行榜")
+        if ranking or details:
+            self.caption.set_full_text("剧集详情" if details else "排行榜")
             return
         row = self.rows[page]
         self.caption.set_full_text(row.data.title)
@@ -1597,7 +1679,9 @@ class DownloaderWindow(QMainWindow):
     def close_current(self):
         if self.drawer:
             self.toggle_sidebar()
-        if self.on_rank():
+        if self.on_details():
+            self.leave_details()
+        elif self.on_rank():
             self.select(self.stack.currentWidget())
         elif self.stack.count() == 1:
             self.close()
@@ -1620,6 +1704,8 @@ class DownloaderWindow(QMainWindow):
     def closeEvent(self,event):
         if not self.busy():
             self.rank.stop()
+            if self.detail:
+                self.detail.stop()
             event.accept()
             return
         event.ignore()

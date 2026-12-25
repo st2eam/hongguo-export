@@ -128,6 +128,59 @@ def normalise(data, requested=("", "")):
             "cursor": cursor, "time": int(time.time())}
 
 
+def _positive(value):
+    if type(value) not in (int, str) or not re.fullmatch(r"[0-9]{1,5}", str(value)):
+        return 0
+    number = int(value)
+    return number if 0 < number <= 10000 else 0
+
+
+def season(row):
+    """Use the same narrow record for catalogue entries and local associations."""
+    if not isinstance(row, dict):
+        return None
+    sid, title = row.get("id"), text(row.get("title"), 240)
+    if not isinstance(sid, str) or not SERIES.fullmatch(sid) or not title:
+        return None
+    return {"id": sid, "title": title, "count": _positive(row.get("count")), "index": _positive(row.get("index"))}
+
+
+def details(ohg, run, series, payload):
+    current = season({**series, "index": payload.get("season_index")})
+    if not current or not current["count"]:
+        raise SkillError("无法确认剧集信息，请重新解析。")
+    cover = payload.get("cover_url")
+    page = {"current": current, "description": text(payload.get("description"), 4000),
+            "cover": cover if valid_cover(cover) else "", "seasons": [current],
+            "album": "", "warning": ""}
+    album = payload.get("related_album_id")
+    if not (payload.get("is_multi_season") or album or current["index"]):
+        return page
+    try:
+        result = run([ohg, "seasons", current["id"], "--json"], timeout=25)
+        if result.returncode:
+            raise ValueError
+        data = json.loads(result.stdout)
+        aid = data["id"]
+        if not isinstance(aid, str) or not SERIES.fullmatch(aid) or (album and aid != str(album)):
+            raise ValueError
+        rows = {}
+        for raw in data["seasons"]:
+            item = season({"id": raw.get("series_id"), "title": raw.get("title"),
+                           "count": raw.get("episode_count"), "index": raw.get("index")})
+            if item and item["id"] not in rows:
+                rows[item["id"]] = item
+        if current["id"] not in rows:
+            raise ValueError
+        # The verified info response takes priority over a stale album entry.
+        current["index"] = current["index"] or rows[current["id"]]["index"]
+        rows[current["id"]] = current
+        page.update(album=aid, seasons=sorted(rows.values(), key=lambda row: row["index"] or 10001))
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired):
+        page["warning"] = "系列目录暂时不可用，仍可下载本季。"
+    return page
+
+
 def preferred(content):
     boards = content["boards"]
     return next((b["id"] for b in boards if "热播" in b["name"] or "热度" in b["name"]), boards[0]["id"])

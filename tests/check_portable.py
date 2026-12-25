@@ -18,8 +18,8 @@ class Sample {
     public static int Main(string[] args) {
         Console.OutputEncoding = new UTF8Encoding(false);
         string root = AppDomain.CurrentDomain.BaseDirectory;
-        if (args[0] == "episodes") {
-            Console.Write(File.ReadAllText(Path.Combine(root, "samples.json")));
+        if (args[0] == "episodes" || args[0] == "info" || args[0] == "seasons") {
+            Console.Write(File.ReadAllText(Path.Combine(root, args[0] + ".json")));
             return 0;
         }
         if (args[0] != "download") return 2;
@@ -47,9 +47,23 @@ def check(app: Path, count: int = 13):
     subprocess.run([compiler, "/nologo", f"/out:{transport}", source], check=True)
     sid = "770000000000001"
     series = {"id": sid, "title": "样本", "count": count}
+    album = "770000000000000"
+    info = dict(id=sid, title=series["title"], episode_count=count, season_index=2, related_album_id=album)
+    seasons = [dict(series_id=sid, title=series["title"], index=2, episode_count=count),
+               dict(series_id="770000000000002", title="第一季", index=1, episode_count=7),
+               dict(series_id="770000000000003", title="预告", index=3)]
+    (tools / "info.json").write_text(json.dumps(info), encoding="ascii")
+    (tools / "seasons.json").write_text(json.dumps(dict(id=album, seasons=seasons)), encoding="ascii")
+    reply = subprocess.run([worker, "--worker"], cwd=app, input=json.dumps(dict(operation="details", id=sid)) + "\n",
+                           capture_output=True, encoding="utf-8", timeout=30, check=True)
+    page = json.loads(reply.stdout)["page"]
+    if (page["current"]["id"] != sid or page["album"] != album
+            or [(s["index"], s["count"]) for s in page["seasons"]] != [(1, 7), (2, count), (3, 0)]):
+        raise RuntimeError("Unexpected season catalogue")
+    print("Verified packaged series details, season order and unavailable entry")
     numbers = list(range(1, count + 1))
     rows = [{"number": n, "id": f"sample{n}", "series_id": sid, "duration_seconds": 1} for n in numbers]
-    (tools / "samples.json").write_text(json.dumps({"items": rows}), encoding="ascii")
+    (tools / "episodes.json").write_text(json.dumps({"items": rows}), encoding="ascii")
     for n in numbers:
         rate = 44100 if n % 2 else 48000
         subprocess.run([tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
@@ -82,6 +96,9 @@ if __name__ == "__main__":
         root = "HongguoDownloader/"
         for required in ("HongguoDownloader.exe", "bin/ohg-windows-amd64.exe", "使用说明.txt", "VERSION.txt"):
             archive.getinfo(root + required)
+        version = (Path(__file__).resolve().parents[1] / "VERSION.txt").read_text(encoding="utf-8").strip()
+        if archive.read(root + "VERSION.txt").decode("utf-8").strip() != version:
+            raise RuntimeError("Unexpected portable version")
         for member in archive.namelist():
             if member.startswith(root + "worker/") or member in (root + "bin/ffmpeg.exe", root + "bin/ffprobe.exe"):
                 archive.extract(member, work)

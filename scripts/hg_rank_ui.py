@@ -49,7 +49,7 @@ class Rows(QAbstractListModel):
         row = self.items[index.row()]
         if role in (Qt.DisplayRole, Qt.AccessibleTextRole, Qt.ToolTipRole):
             pos = "推广" if row["promoted"] else f"第 {row['number']} 位" if row["number"] else ""
-            count = f"{row['count']} 集，按回车选集下载" if row["count"] else "暂无可选分集"
+            count = f"{row['count']} 集，右方向键查看详情，回车选集下载" if row["count"] else "暂无可选分集"
             return " · ".join(filter(None, [pos, row["title"], row["score"], row["movement"], count]))
 
 
@@ -116,7 +116,7 @@ class PosterRow(QStyledItemDelegate):
         width = action.left()-left-8
         y = r.center().y()
         label(QRect(left, y-40, width, 24), row["title"], 15 if small else 18, t.text, True)
-        count = f"{row['count']} 集" if row["count"] else "集数待定"
+        count = f"{row['count']} 集  ·  剧集详情 ›" if row["count"] else "集数待定"
         label(QRect(left, y-10, width, 20), count, 13, t.muted)
         move = row["movement"]
         score = row["score"]
@@ -170,7 +170,9 @@ class RankList(QListView):
     def mouseMoveEvent(self, event):
         super().mouseMoveEvent(event)
         self.over = self.hit(event)
-        self.viewport().setCursor(Qt.PointingHandCursor if self.over >= 0 else Qt.ArrowCursor)
+        index = self.indexAt(event.position().toPoint())
+        available = index.isValid() and self.model().items[index.row()]["count"]
+        self.viewport().setCursor(Qt.PointingHandCursor if available else Qt.ArrowCursor)
         self.viewport().update()
 
     def leaveEvent(self, event):
@@ -179,17 +181,30 @@ class RankList(QListView):
 
     def mousePressEvent(self, event):
         i = self.hit(event)
-        self.pressed_id = self.model().items[i]["id"] if i >= 0 else None
+        index = self.indexAt(event.position().toPoint())
+        self.pressed_id = self.model().items[index.row()]["id"] if index.isValid() else None
+        self.pressed_action = i >= 0
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        row = self.hit(event)
+        index = self.indexAt(event.position().toPoint())
+        action = self.hit(event) >= 0
         super().mouseReleaseEvent(event)
-        if event.button() == Qt.LeftButton and row >= 0 and self.model().items[row]["id"] == getattr(self, "pressed_id", None):
-            self.page.choose(row)
+        if event.button() != Qt.LeftButton or not index.isValid():
+            return
+        item = self.model().items[index.row()]
+        if item["id"] == getattr(self, "pressed_id", None) and action == self.pressed_action:
+            if action:
+                self.page.choose(index.row())
+            elif item["count"]:
+                self.page.details.emit(item)
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Enter, Qt.Key_Return, Qt.Key_Space):
+        if event.key() == Qt.Key_Right and self.currentIndex().isValid():
+            item = self.model().items[self.currentIndex().row()]
+            if item["count"] and not event.isAutoRepeat():
+                self.page.details.emit(item)
+        elif event.key() in (Qt.Key_Enter, Qt.Key_Return, Qt.Key_Space):
             if not event.isAutoRepeat():
                 self.page.choose(self.currentIndex().row())
         else:
@@ -224,6 +239,7 @@ def populate(bar, entries, selected):
 
 class RankPage(QWidget):
     resolved = Signal(dict)
+    details = Signal(dict)
 
     def __init__(self, root=None):
         super().__init__()

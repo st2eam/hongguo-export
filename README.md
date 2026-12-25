@@ -6,13 +6,21 @@
 
 命令行支持 Windows、macOS 和 Linux，需要 Python 3.9+、FFmpeg 和 FFprobe，也可整理本地 hgplayer 缓存。`bin/` 附带 [openhongguo CLI v0.4.1](https://github.com/beilunyang/openhongguo/tree/v0.4.1)，其[许可证](bin/openhongguo-LICENSE.txt)随附。
 
-## Windows 便携版 v1.0.3
+## Windows 便携版 v1.0.4
 
-[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.3/hongguo-export-1.0.3-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v1.0.3/hongguo-export-1.0.3-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-1.0.3.md)
+[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.4/hongguo-export-1.0.4-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v1.0.4/hongguo-export-1.0.4-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-1.0.4.md)
 
-v1.0.3 修复了 FFmpeg 9.1 下分集进度停在 0% 的问题。遇到不同的 AAC 配置时，程序会统一音轨并保留原视频。升级后选择原来的保存目录和画质，即可复用通过核验的分集。
+v1.0.4 新增剧集详情、系列关联和多季批量下载。升级后选择原来的保存目录和画质，即可复用通过核验的分集。
 
 从 v1.0.0 开始使用新的版本编号。此版本保留此前 v2.2.0 的排行榜、导出功能和分集缓存格式。请以 GitHub [最新发布](https://github.com/st2eam/hongguo-export/releases/latest)为准。
+
+### 剧集详情与多季下载
+
+在排行榜点击剧名或封面，或选中一行后按右方向键，打开**剧集详情**。分享链接解析成功后也可以点击**详情与选季**。按 **Ctrl+W** 返回，按 **F5** 重新读取目录。
+
+- 详情页展示海报、简介、本季集数和系列季数。程序根据平台的系列目录关联各季，暂无分集的季不可勾选。平台目录不可用时，仍可选择已核验的当前季。
+- 缺少某一季时，点击**关联剧集**，粘贴它的红果分享链接或分享文案并确认。核验通过后，记录保存在本机，重新打开同一系列时可见。点击手动关联条目旁的 **×** 可解除关联，已下载文件不受影响。
+- 默认勾选当前季。勾选多个季或点击**全选**，确认总集数、画质和保存目录后，点击**下载所选**。每季下载全部可用分集，按列表顺序加入队列，分别生成带章节的 MP4。各季可独立暂停、重试或取消。单季指定集数仍使用原有**选集下载**入口。
 
 ### 排行榜
 
@@ -40,7 +48,7 @@ v1.0.3 修复了 FFmpeg 9.1 下分集进度停在 0% 的问题。遇到不同的
 
 ## Windows 安装与多任务下载
 
-[便携版 1.0.3 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.3/hongguo-export-1.0.3-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
+[便携版 1.0.4 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.4/hongguo-export-1.0.4-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
 
 下载时点侧栏的 **新建任务** 或按 **Ctrl+N**，即可继续解析其他链接。左侧按状态分组，右侧显示所选任务的表单、进度、日志和结果。按 **Ctrl+B** 切换侧栏，按 **Ctrl+Tab** 切换任务，按 **Ctrl+W** 关闭当前任务。点击开始下载后，任务按提交顺序自动执行。切换任务或最小化窗口不会中断下载。关闭整个程序会提示取消所有未完成的任务，队列不会跨重启恢复。
 
