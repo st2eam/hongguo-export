@@ -29,7 +29,7 @@ python3 scripts/hg_skill.py new "<分享链接>"
 python3 scripts/hg_skill.py new "https://novelquickapp.com/s/XXXX/"
 ```
 
-输出默认在当前目录：`<剧名>_全集_<清晰度>.mp4`。
+输出默认在当前目录，文件名为 `剧名_第N季_画质.mp4`，无季号时为 `剧名_画质.mp4`。同一季、同一画质的不同选集可用 `--out` 分别命名。
 
 ## 怎么向用户要链接（agent 可照抄）
 

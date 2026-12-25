@@ -71,7 +71,7 @@ def main(_):
     second._service.state("queued","已加入队列，轮到时将自动开始。")
     third = prepare("穿书反派自救指南")
     third._service.progress(203)
-    third._service.finish("success","下载、合并和体检已完成。",r"D:\视频\红果成片\穿书反派自救指南_全集_best.mp4")
+    third._service.finish("success","下载、合并和体检已完成。",r"D:\视频\红果成片\穿书反派自救指南_best.mp4")
     QTest.qWait(60)
     capture("04-success")
     win.select(second)

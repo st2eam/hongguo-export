@@ -107,12 +107,16 @@ class SeriesTests(unittest.TestCase):
             for choices, active in (([first, second], {SID}), ([first, first], set()), ([unavailable], set())):
                 with self.assertRaises(ValueError):
                     download.plan_seasons(choices, "best", root, active)
-            path = Path(root) / "测试第二季_全集_best.mp4"
+            path = Path(root) / "测试_第2季_best.mp4"
             path.write_bytes(b"existing")
             with self.assertRaisesRegex(ValueError, "文件名冲突"):
                 download.plan_seasons([first, second], "best", root, set())
             self.assertEqual(path.read_bytes(), b"existing")
-            result = download.plan_seasons([first, dict(second, title=first["title"])], "720p", root, set())
+            same_title = [dict(first, title="同剧"), dict(second, title="同剧")]
+            result = download.plan_seasons(same_title, "720p", root, set())
+            self.assertEqual([download._target_name(s, "720p") for s in result],
+                             ["同剧_第1季_720p.mp4", "同剧_第2季_720p.mp4"])
+            result = download.plan_seasons([first, dict(second, title=first["title"], index=1)], "720p", root, set())
             self.assertNotEqual(result[0]["title"], result[1]["title"])
 
 
@@ -372,6 +376,7 @@ class RankWindowTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(first["episodes"], list(range(1, 8)))
             self.assertEqual(first["series"]["id"], page["seasons"][0]["id"])
+            self.assertEqual(first["series"]["index"], 1)
             self.assertEqual(len(self.win.busy()), 2)
             self.assertIn("queued", [p._phase for p in self.win.busy()])
             self.assertEqual(draft._episodes.text(), "2,4")
@@ -383,6 +388,7 @@ class RankWindowTests(unittest.TestCase):
             second, other = started.get(timeout=3)
             self.assertEqual(second["episodes"], list(range(1, 10)))
             self.assertEqual(second["series"]["id"], SID)
+            self.assertEqual(second["series"]["index"], 2)
             child.events.put(None)
             other.events.put(None)
             end = time.monotonic() + 3

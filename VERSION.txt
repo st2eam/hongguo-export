@@ -1,1 +1,1 @@
-hongguo-export 1.0.5
+hongguo-export 1.0.6

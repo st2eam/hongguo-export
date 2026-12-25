@@ -73,7 +73,7 @@ def check(app: Path, count: int = 13):
     dst = app / "output"
     dst.mkdir()
     # Reproduce a stale series directory, including its two non-existent tail episodes.
-    request = dict(operation="download", directory=str(dst), series=dict(series, count=count + 2),
+    request = dict(operation="download", directory=str(dst), series=dict(page["current"], count=count + 2),
                    episodes=list(range(1, count + 3)), full_series=True, quality="best")
     for expected in ([*range(0, count, 6), count], [count]):
         result = subprocess.run([worker, "--worker"], cwd=app, input=json.dumps(request) + "\n",
@@ -84,6 +84,9 @@ def check(app: Path, count: int = 13):
         done = [e["done"] for e in events if e["type"] == "progress"]
         if result.returncode or not events or events[-1]["type"] != "publish" or done != expected:
             raise RuntimeError((events, result.stderr))
+        if (Path(events[-1]["path"]) != dst / "样本_第2季_best.mp4"
+                or Path(events[-1]["staged"]).name != "样本_第2季_best.mp4"):
+            raise RuntimeError("Unexpected season or quality in output filename")
         info = json.loads(subprocess.check_output([
             tools / "ffprobe.exe", "-v", "error", "-show_chapters", "-select_streams", "a:0",
             "-show_entries", "stream=sample_rate,channels", "-of", "json", events[-1]["staged"]]))

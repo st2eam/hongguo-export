@@ -5,7 +5,6 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager, redirect_stdout
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,9 +21,9 @@ import urllib.parse
 import urllib.request
 
 if __package__:
-    from .hg_skill import VERSION, SkillError, UA, parse_share, platform_key, safe_name, integrity, ffmpeg
+    from .hg_skill import VERSION, SkillError, UA, parse_share, platform_key, safe_name, series_record, integrity, ffmpeg
 else:
-    from hg_skill import VERSION, SkillError, UA, parse_share, platform_key, safe_name, integrity, ffmpeg
+    from hg_skill import VERSION, SkillError, UA, parse_share, platform_key, safe_name, series_record, integrity, ffmpeg
 
 Event = dict
 Emit = Callable[[Event], None]
@@ -157,7 +156,7 @@ def resolve_id(series_id, ohg, *, title_hint="", run=_run, strict=True, details=
     except (TypeError, KeyError, ValueError) as exc:
         raise SkillError("剧集信息不完整，未开始下载。请尝试新的红果分享链接。") from exc
     title = " ".join(title.split())[:240]
-    series = {"id": canonical, "title": title, "count": count}
+    series = series_record(canonical, title, count, payload.get("season_index"))
     if details:
         if __package__:
             from . import hg_rank
@@ -184,18 +183,38 @@ def episode_numbers(selection: str, total: int) -> list[int]:
     return sorted(episodes)
 
 
-def _target_name(title: str, quality: str, chosen: list[int] | None, count: int) -> str:
+_SEASON_SUFFIX = re.compile(
+    r"[(（【\[]?\s*第\s*(\d{1,5}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])"
+    r"\s*季\s*[)）】\]]?$"
+)
+
+
+def _season_number(token: str) -> int:
+    if token.isdecimal():
+        return int(token)
+    digits = "零一二三四五六七八九"
+    tens, unit, ones = token.partition("十")
+    if not unit:
+        return digits.index(token)
+    return digits.index(tens or "一") * 10 + digits.index(ones or "零")
+
+
+def _target_name(series: dict, quality: str) -> str:
+    title = series["title"].strip()
+    index = series.get("index")
+    if type(index) is not int or not 0 < index <= 10000:
+        index = None
+    # Prefer the catalogue index, falling back to a season suffix on older titles.
+    match = _SEASON_SUFFIX.search(title)
+    if match and (base := title[:match.start()].rstrip(" _-·—")):
+        index = index or _season_number(match[1])
+        if index:
+            title = base
     title = safe_name(title).strip(" .") or "红果剧集"
     if re.fullmatch(r"(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])", title.split(".", 1)[0]):
         title = "红果_" + title
-    if chosen is None or len(chosen) == count:
-        scope = "全集"
-    elif len(chosen) == 1:
-        scope = f"第{chosen[0]:03d}集"
-    else:
-        digest = hashlib.sha256(",".join(map(str, chosen)).encode()).hexdigest()[:8]
-        scope = f"第{chosen[0]:03d}-{chosen[-1]:03d}集({len(chosen)}集)-{digest}"
-    return f"{title}_{scope}_{quality}.mp4"
+    season = f"_第{index}季" if index else ""
+    return f"{title}{season}_{quality}.mp4"
 
 
 def plan_seasons(seasons, quality, directory, active):
@@ -211,9 +230,10 @@ def plan_seasons(seasons, quality, directory, active):
         if sid in active:
             raise ValueError(f"《{title}》已有进行中的任务，请取消勾选该季。")
         seen.add(sid)
-        name = _target_name(title, quality, None, count)
+        series = series_record(sid, title, count, item.get("index"))
+        name = _target_name(series, quality)
         outputs.setdefault(name.casefold(), []).append(len(plan))
-        plan.append({"id": sid, "title": title, "count": count})
+        plan.append(series)
         if "directory_count" in item:
             plan[-1]["directory_count"] = item["directory_count"]
     # Titles may be identical, including after Windows filename sanitisation.
@@ -223,7 +243,7 @@ def plan_seasons(seasons, quality, directory, active):
                 plan[i]["title"] = f"[{plan[i]['id']}] {plan[i]['title']}"
     names = set()
     for item in plan:
-        name = _target_name(item["title"], quality, None, item["count"])
+        name = _target_name(item, quality)
         if name.casefold() in names or os.path.lexists(Path(directory) / name):
             raise ValueError(f"文件名冲突：{name}。请更换目录或调整选季。")
         names.add(name.casefold())
@@ -663,11 +683,11 @@ def _export(config: dict, emit: Emit, control: _Control, ohg: Path, probe: str) 
     directory = Path(config["directory"]).resolve(strict=True)
     if not directory.is_dir():
         raise SkillError("请选择有效的保存文件夹。")
-    output = directory / _target_name(series["title"], quality, episodes, series["count"])
-    if os.path.lexists(output):
-        raise SkillError("保存目录已有同名成片。为避免覆盖，请选择其他保存文件夹。")
     if not DIGITS.fullmatch(series["id"]) or quality not in QUALITIES:
         raise SkillError("剧集 ID 或画质无效。")
+    output = directory / _target_name(series, quality)
+    if os.path.lexists(output):
+        raise SkillError(f"保存目录已有同名成片：{output.name}。为避免覆盖，请选择其他保存文件夹。")
     workspace = directory / ".hongguo-cache" / "v2" / f"{series['id']}-{quality}"
     if workspace.resolve() != workspace:
         raise SkillError("下载缓存指向了其他目录，请选择新的保存文件夹。")

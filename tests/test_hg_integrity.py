@@ -219,8 +219,10 @@ class ExportTests(unittest.TestCase):
         return [c["tags"]["title"] for c in info.get("chapters", [])]
 
     def test_reconciled_season_uses_correct_progress_chapters_and_recheck(self):
-        self.config.update(series=dict(SERIES, count=7), episodes=list(range(1, 8)), full_series=True)
+        self.config.update(series=dict(SERIES, count=7, index=3), episodes=list(range(1, 8)), full_series=True)
         path = self.export()
+        self.assertEqual(path.name, "样本_第3季_best.mp4")
+        self.assertEqual(Path(self.events[-1]["path"]), self.root.resolve() / path.name)
         self.assertEqual(self.titles(path), [f"第{i:03d}集" for i in range(1, 6)])
         self.assertEqual(self.requests, [[1, 2, 3, 4, 5]])
         self.assertEqual([e["count"] for e in self.events if e["type"] == "catalog"], [5])
@@ -234,7 +236,9 @@ class ExportTests(unittest.TestCase):
         old = self.cache.parent.parent / (SID + "-best")
         old.mkdir(parents=True)
         (old / "completed.json").write_bytes(b"old")
-        self.assertEqual(self.titles(self.export()), ["第001集", "第003集", "第005集"])
+        staged = self.export()
+        self.assertEqual(staged.name, "样本_best.mp4")
+        self.assertEqual(self.titles(staged), ["第001集", "第003集", "第005集"])
         self.assertEqual(self.requests, [[1, 3, 5]])
         self.assertEqual((old / "completed.json").read_bytes(), b"old")
         self.assertNotIn("cover_url", (self.cache / "completed.json").read_text("utf-8"))
@@ -308,10 +312,25 @@ class ExportTests(unittest.TestCase):
 
     def test_cli_new_skips_unselected_history(self):
         shutil.copyfile(self.repacked, self.raw / download._filename(2))
-        with patch.object(cli, "resolve_target", return_value=(SID, "样本", 5)), patch.object(cli, "ohg_path", return_value="ohg"):
+        info = dict(id=SID, title="样本", episode_count=5, season_index=2)
+        with patch.object(cli, "ohg_json", return_value=info), patch.object(cli, "ohg_path", return_value="ohg"):
             cli.cmd_new(self.args)
         self.assertEqual(self.titles(self.out), ["第001集", "第003集", "第005集"])
         self.assertEqual(self.requests, [[1, 3, 5]])
+
+    def test_default_name_prevents_overwrite_before_download(self):
+        target = self.root / "样本_第2季_best.mp4"
+        target.write_bytes(b"existing")
+        self.config["series"] = dict(SERIES, index=2)
+        with self.assertRaisesRegex(guard.SkillError, "同名成片"):
+            self.export()
+        self.args.out = None
+        info = dict(id=SID, title="样本第二季", episode_count=5, season_index=2)
+        with patch.object(cli, "ohg_json", return_value=info), patch.object(Path, "cwd", return_value=self.root):
+            with self.assertRaisesRegex(guard.SkillError, "同名成片"):
+                cli.cmd_new(self.args)
+        self.assertEqual(target.read_bytes(), b"existing")
+        self.assertEqual(self.requests, [])
 
     def test_local_merge_conversion_and_no_chapters(self):
         for n in [1, 3, 5]:

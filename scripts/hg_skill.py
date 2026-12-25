@@ -29,7 +29,7 @@ else:
     import hg_integrity as integrity
 
 SkillError = integrity.SkillError
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 CHAPTER_TIMESCALE = 1000
 OHG_VERSION = "v0.4.1"
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -187,7 +187,14 @@ def parse_share(url: str, *, fetcher=None, id_keys=("video_id", "series_id", "se
     return sid, title
 
 
-def resolve_target(text: str) -> tuple[str, str, int]:
+def series_record(sid: str, title: str, count: int, index=None) -> dict:
+    series = {"id": sid, "title": title, "count": count}
+    if re.fullmatch(r"[0-9]{1,5}", str(index)) and 0 < int(index) <= 10000:
+        series["index"] = int(index)
+    return series
+
+
+def resolve_target(text: str) -> dict:
     text = text.strip()
     sid: str | None = None
     title_hint: str | None = None
@@ -213,7 +220,7 @@ def resolve_target(text: str) -> tuple[str, str, int]:
     count = int(info.get("episode_count") or 0)
     if count <= 0:
         raise SkillError(f"读取集数失败: {sid}")
-    return str(info.get("id") or sid), title, count
+    return series_record(str(info.get("id") or sid), title, count, info.get("season_index"))
 
 
 # ---------------------------------------------------------------- key / cache
@@ -582,7 +589,8 @@ def cmd_setup(args) -> int:
 
 def cmd_new(args) -> int:
     download, _ = _modules()
-    sid, title, count = resolve_target(args.input)
+    series = resolve_target(args.input)
+    sid, title, count = series["id"], series["title"], series["count"]
     if not download.DIGITS.fullmatch(sid) or args.jobs < 1:
         raise SkillError("剧集 ID 或并发数无效。")
     try:
@@ -590,7 +598,7 @@ def cmd_new(args) -> int:
     except ValueError as exc:
         raise SkillError(str(exc)) from exc
     log(f"剧集：{title}（{sid}），共 {count} 集，本次选中 {len(numbers)} 集。")
-    name = download._target_name(title, args.quality, numbers, count)
+    name = download._target_name(series, args.quality)
     out = _new_output(Path(args.out) if args.out else Path.cwd() / name)
     raw = Path(args.raw).expanduser() if args.raw else Path.home() / "Downloads" / "hongguo" / sid
     workspace = raw.resolve() / ".hongguo-cache" / "v2" / f"{sid}-{args.quality}"
@@ -598,7 +606,6 @@ def cmd_new(args) -> int:
         raise SkillError("缓存路径指向了其他目录。")
     workspace.mkdir(parents=True, exist_ok=True)
     log(f"本次缓存目录：{workspace}")
-    series = {"id": sid, "title": title, "count": count}
 
     def emit(event):
         if event.get("message"):

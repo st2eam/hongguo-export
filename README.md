@@ -6,11 +6,11 @@
 
 命令行支持 Windows、macOS 和 Linux，需要 Python 3.9+、FFmpeg 和 FFprobe，也可整理本地 hgplayer 缓存。`bin/` 附带 [openhongguo CLI v0.4.1](https://github.com/beilunyang/openhongguo/tree/v0.4.1)，其[许可证](bin/openhongguo-LICENSE.txt)随附。
 
-## Windows 便携版 v1.0.5
+## Windows 便携版 v1.0.6
 
-[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.5/hongguo-export-1.0.5-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v1.0.5/hongguo-export-1.0.5-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-1.0.5.md)
+[下载便携 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.6/hongguo-export-1.0.6-windows-x64-portable.zip) · [SHA-256](https://github.com/st2eam/hongguo-export/releases/download/v1.0.6/hongguo-export-1.0.6-windows-x64-portable.zip.sha256) · [验收记录](VALIDATION-1.0.6.md)
 
-v1.0.5 修复了系列目录集数不准时整季下载误报缺集的问题，并补充了各阶段的诊断日志。升级后选择原来的保存目录和画质，即可复用通过核验的分集。
+v1.0.6 统一了成片命名，例如 `全球终考_第3季_1080p.mp4`。无季号时使用 `剧名_画质.mp4`。已有成片不会自动改名。升级后选择原来的保存目录和画质，即可复用通过核验的分集。
 
 从 v1.0.0 开始使用新的版本编号。此版本保留此前 v2.2.0 的排行榜、导出功能和分集缓存格式。请以 GitHub [最新发布](https://github.com/st2eam/hongguo-export/releases/latest)为准。
 
@@ -54,7 +54,7 @@ v1.0.5 修复了系列目录集数不准时整季下载误报缺集的问题，�
 
 ## Windows 安装与多任务下载
 
-[便携版 1.0.5 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.5/hongguo-export-1.0.5-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
+[便携版 1.0.6 ZIP](https://github.com/st2eam/hongguo-export/releases/download/v1.0.6/hongguo-export-1.0.6-windows-x64-portable.zip) 适用于 Windows 10/11 x64。完整解压后双击 **HongguoDownloader.exe**，无需另外安装 Python、Qt 或 FFmpeg。不要只复制 EXE，其余文件夹包含运行组件。若手上只有源码，可在安装本节下方的 GUI 依赖后，将 PyInstaller 安装到同一虚拟环境，并用 `scripts/build_portable.py --ffmpeg <Gyan FFmpeg 构建根目录>` 生成 ZIP。
 
 下载时点侧栏的 **新建任务** 或按 **Ctrl+N**，即可继续解析其他链接。左侧按状态分组，右侧显示所选任务的表单、进度、日志和结果。按 **Ctrl+B** 切换侧栏，按 **Ctrl+Tab** 切换任务，按 **Ctrl+W** 关闭当前任务。点击开始下载后，任务按提交顺序自动执行。切换任务或最小化窗口不会中断下载。关闭整个程序会提示取消所有未完成的任务，队列不会跨重启恢复。
 
@@ -86,6 +86,8 @@ py -3 -m venv .venv
 3. 下载百分比按**已完成集数**计算。已下载体积和速度基于已写入并核验的分集，不是网卡实时流量；总大小和剩余时间是估算，数据不足时显示 `—`。下载之后还会单独显示合并和体检阶段。
 4. **暂停**会等已启动的批次处理完，**继续**只下载未完成分集。**取消**会停止当前任务进程并保留已确认分集。已确认分集存放在所选目录的 `.hongguo-cache` 中，同剧、同画质在同一目录重试时可复用。分集内部不支持按字节断点续传。
 5. 只在合并并校验成功后生成最终 MP4；不会覆盖同名成片。失败时展开日志查看原因。视频不默认重新编码，「最高可用」代表平台提供的片源档位，不保证高码率。
+
+成片默认按 `剧名_第N季_画质.mp4` 命名，例如 `全球终考_第3季_1080p.mp4`。无季号时省略该段，例如 `短剧名_best.mp4`。最高可用和最低可用分别记为 `best` 和 `worst`。整季和指定集数使用相同的命名规则，若要保留同一季、同一画质的多个选集版本，请分目录保存。
 
 ## 界面与验证
 
@@ -185,7 +187,7 @@ python3 scripts/hg_skill.py verify ./out.mp4 --full
 
 ## 输出
 
-- 默认成片：当前目录 `<剧名>_全集_<清晰度>.mp4`
+- 默认成片保存在当前目录，文件名为 `剧名_第N季_画质.mp4` 或 `剧名_画质.mp4`。可用 `--out` 指定输出路径。
 - 命令行分集根目录默认是 `~/Downloads/hongguo/<剧集ID>/`，可用 `--raw` 调整，实际缓存位于其下的 `.hongguo-cache/v2/`
 - 章节：每集一个 chapter，IINA/VLC/PotPlayer 可直接跳集
 

@@ -31,6 +31,13 @@ def fake_inspect(path, probe, encoder, expected=None):
 
 
 class LinkTests(unittest.TestCase):
+    def test_info_preserves_season_number_without_changing_display_title(self):
+        info = dict(id=SERIES["id"], title="全球终考", episode_count=310, season_index="03")
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(info), ""))
+        result = hg.resolve_id(SERIES["id"], "ohg", run=run)
+        self.assertEqual(result["title"], "全球终考")
+        self.assertEqual(hg._target_name(result, "1080p"), "全球终考_第3季_1080p.mp4")
+
     def test_share_text_and_video_page_resolve_to_checked_series(self):
         short = "https://novelquickapp.com/s/Example/"
         page = "https://novelquickapp.com/hongguo/ug/pages/video-animation-share?video_id=7711286992130018329&vid=7711286992130018432"
@@ -71,6 +78,23 @@ class LinkTests(unittest.TestCase):
 
 
 class TaskTests(unittest.TestCase):
+    def test_movie_names_normalize_season_suffix_and_keep_quality(self):
+        for title, index, expected in [
+            ("普通短剧", None, "普通短剧"),
+            ("第一季的故事", 0, "第一季的故事"),
+            ("全球终考第一季", 1, "全球终考_第1季"),
+            ("全球终考_第03季", None, "全球终考_第3季"),
+            ("全球终考（第 2 季）", 3, "全球终考_第3季"),
+            ("万妖图录传第十六季", None, "万妖图录传_第16季"),
+            ("测试 第十季", None, "测试_第10季"),
+            ("测试【第二十季】", None, "测试_第20季"),
+            ("剧名:副标题", 2, "剧名_副标题_第2季"),
+            ("CON", None, "红果_CON"),
+        ]:
+            with self.subTest(title=title):
+                series = hg.series_record(SERIES["id"], title, 5, index)
+                self.assertEqual(hg._target_name(series, "720p"), expected + "_720p.mp4")
+
     def test_episode_selection(self):
         self.assertEqual(hg.episode_numbers("  ", 3), [1, 2, 3])
         self.assertEqual(hg.episode_numbers("5,1-3，2", 5), [1, 2, 3, 5])
